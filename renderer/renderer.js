@@ -1,0 +1,1948 @@
+(() => {
+  const canvas = document.querySelector('#resonance');
+  const stage = canvas.parentElement;
+  const entrance = document.querySelector('#entrance');
+  const categoryCount = 5;
+  const musicIndex = 0;
+  const gamesIndex = 2;
+  const appsIndex = 3;
+  const videoIndex = 4;
+  const introSkip = stage.querySelector('.stage-intro-skip');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  const desktop = matchMedia('(min-width: 801px) and (hover: hover) and (pointer: fine)');
+  const compactDeck = matchMedia('(max-width: 640px)');
+  const program = globalThis.resonanceProgram;
+  let started = false;
+
+  const holdingOpening = () => stage.dataset.entry === 'waiting' || stage.dataset.entry === 'entering';
+
+  async function start() {
+    if (started || entrance.hidden || !navigator.gpu || !program) return;
+    started = true;
+    stage.dataset.renderer = 'pending';
+
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) {
+      stage.dataset.renderer = 'fallback';
+      return;
+    }
+    const device = await adapter.requestDevice();
+    const context = canvas.getContext('webgpu');
+    if (!context) {
+      stage.dataset.renderer = 'fallback';
+      device.destroy();
+      return;
+    }
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    const nav = entrance.querySelector('.stage-navigation:not([hidden])');
+    const links = nav ? [...nav.querySelectorAll('[data-stage-category]')] : [];
+    const showCategories = Number(links.length > 0);
+    const frameUniformBytes = 48; // Wasm's frame fields, followed by the browser's lens fit.
+    const maxDeckProjects = 8;
+    const mediaOffset = 24 + 8 * maxDeckProjects;
+    const browserFrame = new Float32Array(mediaOffset + 12);
+    const projection = browserFrame.subarray(0, 4);
+    const deck = browserFrame.subarray(4, 8);
+    const deckPose = browserFrame.subarray(8, 12);
+    const deckTiles = browserFrame.subarray(12, 12 + 4 * maxDeckProjects);
+    const tileHover = browserFrame.subarray(12 + 4 * maxDeckProjects, 12 + 8 * maxDeckProjects);
+    const pointerFrame = browserFrame.subarray(12 + 8 * maxDeckProjects, 16 + 8 * maxDeckProjects);
+    const edgeRelease = browserFrame.subarray(16 + 8 * maxDeckProjects, 20 + 8 * maxDeckProjects);
+    const releasePointer = browserFrame.subarray(20 + 8 * maxDeckProjects, 24 + 8 * maxDeckProjects);
+    const media = browserFrame.subarray(mediaOffset, mediaOffset + 4);
+    const entryRing = browserFrame.subarray(mediaOffset + 4, mediaOffset + 8);
+    const discTransform = browserFrame.subarray(mediaOffset + 8);
+    const cameraFrame = new Float32Array(12);
+    const projectMenu = stage.querySelector('.stage-project-links');
+    const projectList = projectMenu?.querySelector('ul');
+    const detailDialog = document.querySelector('.project-detail');
+    const uniformBuffer = device.createBuffer({
+      size: frameUniformBytes + browserFrame.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const focusOffset = categoryCount * 4;
+    const labelOffset = focusOffset + Math.ceil(categoryCount / 4) * 4;
+    const rimOffset = labelOffset + categoryCount * 4;
+    const metadataOffset = rimOffset + categoryCount * 4;
+    const rotationOffset = metadataOffset + 8;
+    const orbit = new Float32Array(rotationOffset + categoryCount * 12);
+    const orbitBuffer = device.createBuffer({
+      size: orbit.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const orbitMetadata = new Uint32Array(orbit.buffer, metadataOffset * 4, 4);
+    const seedRanges = new Uint32Array(orbit.buffer, (metadataOffset + 4) * 4, 4);
+    const silhouetteStride = 3;
+    const globeTriangleLimit = 98;
+    const meshes = [];
+    let silhouetteVertices;
+    let silhouetteBuffer;
+    const filledCategories = [musicIndex, 1, gamesIndex, appsIndex, videoIndex];
+    const pivotHeights = [0.35, 0.49, 0.49, 0.49, 0.46];
+    let globeOutline;
+    const silhouetteRanges = Array.from({ length: categoryCount }, () => [0, 0]);
+    let silhouetteLength = 0;
+
+    // A shallow surface field shared by every existing layer of grains.
+    const fieldSize = 33;
+    const fieldStep = 1 / 90;
+    let displacement = new Float32Array(fieldSize * fieldSize * 4);
+    let nextDisplacement = new Float32Array(displacement.length);
+    const velocity = new Float32Array(displacement.length);
+    const movers = new Float32Array(categoryCount * 7);
+    let previousIcons;
+    let previousSurfaceTime;
+    let remainingTime = 0;
+    const surfaceBuffer = device.createBuffer({
+      size: displacement.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    let viewWidth = 1;
+    let viewHeight = 1;
+    let selection = -1;
+    let deckItems = [];
+    const visibleDeckSlots = [];
+    const deckSpacing = 0.94;
+    const neighborTilt = 22 * Math.PI / 180;
+    let deckHorizontalRadius = 0;
+    let deckVerticalRadius = 0;
+    let deckPhaseScale = 1;
+    let deckAngle = 0;
+    let deckFocus = -1;
+    let detailSpread = 0;
+    let deckPointer;
+    let particleDelta = 0;
+    let lastHoveredCard;
+    let flowRelease;
+    let releaseEase = 1;
+    let deckTarget = 0;
+    let requestedProjectStep;
+    let lastDeckWheel = -Infinity;
+    let discSpin = 0;
+    let lastDiscTime = 0;
+    const expansion = new Float32Array(categoryCount);
+    const pickedYaw = new Float32Array(categoryCount);
+    const pickedScale = new Float32Array(categoryCount).fill(1.15);
+    const iconDepth = new Float32Array(categoryCount);
+    const figureDepth = new Float32Array(categoryCount);
+    const iconOrder = links.map((_, index) => index);
+    let depthTexture;
+    let depthView;
+    let centerDepth = 0;
+    const sculpturePoints = Array.from({ length: categoryCount }, () => []);
+    const fits = Array.from({ length: categoryCount }, () => ({ width: 0, height: 0, yaw: 0, scale: 2.05 }));
+    const hitFigures = new Float32Array(categoryCount * 4);
+    let pass;
+    let compiled;
+    let iconCount;
+    let groups;
+    let scheduled = 0;
+    let exited = false;
+    let visible = true;
+    const introDuration = 6.98;
+    const rimHeight = 0.64;
+    const introSpeed = 0.8;
+    const captionTime = 6.82;
+    const ringCount = 5;
+    const grainsPerRing = 14000;
+    // Two more film rings follow the fifth close behind, inside its pass: the opening keeps its length.
+    const trailRings = 2;
+    const ringLeadSeconds = 0.9;
+    // Slower than The Atelier's 2.5 s wheel capture so each ring's line can be read.
+    const ringPassSeconds = 4.5;
+    // Chapters are timed in design seconds against a four-second ring pass, so they keep their
+    // place against the rings when the pass changes.
+    const designPassSeconds = 4;
+    const artDuration = ringLeadSeconds + ringPassSeconds * ringCount;
+    const artBackgroundFade = 0.65;
+    // The overhead view holds while the signature settles in the last ring.
+    const overheadHoldSeconds = 4;
+    const story = stage.querySelector('.stage-story');
+    const storyTiming = { lead: ringLeadSeconds, pass: ringPassSeconds, count: ringCount, hold: overheadHoldSeconds };
+    const approachDuration = artDuration + overheadHoldSeconds;
+    let elapsed = stage.dataset.entry === 'skipped' ? introDuration : 0;
+    let approachTime = 0;
+    // Sand for the first chapter, stepped on the GPU only while it can be seen.
+    const sandGrains = 200000;
+    const sandClock = new Float32Array(4);
+    let sandActive = false;
+    // The second chapter's network: nodes, then the grains drawn along each link between near nodes.
+    const webNodes = 900;
+    const webLinkGrains = 20;
+    let webActive = false;
+    // The third chapter: two balls of light circle the tunnel wall in opposite directions, swinging
+    // toward the camera and away. Each bounce throws a burst of square pixel sparks. In the flat
+    // band the shader maps onto the wall, radius 1.08 is far down the tunnel and 1.55 is nearest.
+    const playBalls = 2;
+    const playTrail = 25;
+    const playSparks = 78;
+    const playSlots = playBalls * playTrail + playSparks;
+    const playCells = new Float32Array(playSlots * 4);
+    let playActive = false;
+    // The fourth chapter's dust on and around the disc; every grain's path is worked out in the shader.
+    const restGrains = 16000;
+    // The disc's ones and zeros: enough glyph slots for every groove ring; spare ones stay hidden.
+    const codeGlyphs = 330;
+    // The star cylinder behind the whole opening: each star is a head and a three-grain tail.
+    const starCount = 6000;
+    // The fifth chapter's film: four strips, 64 grains across and 240 down the tunnel wall.
+    const filmGrains = 4 * 64 * 240;
+    let filmActive = false;
+    // Each story line is carried in by grains: five line frames, then up to 1200 points per line.
+    const storyLineCount = 5;
+    const lineSlots = 1200;
+    const lineCopies = 2;
+    const linePoints = new Float32Array((storyLineCount + storyLineCount * lineSlots) * 4);
+    const lineWidths = new Float32Array(storyLineCount);
+    const lineHeights = new Float32Array(storyLineCount);
+    let lineActive = false;
+    let lineKey = '';
+
+    // Draws each line at its settled spacing, character by character where the page sets it,
+    // and keeps an even spread of its inked pixels as offsets from the line's centre.
+    function sampleLines() {
+      const lines = [...(story?.querySelectorAll('.stage-story-line') ?? [])];
+      const view = canvas.getBoundingClientRect();
+      const key = [view.width, view.height].join();
+      if (lines.length !== storyLineCount || key === lineKey || view.width < 1 || document.fonts.status !== 'loaded') return false;
+      lineKey = key;
+      linePoints.fill(0);
+      const range = document.createRange();
+      lines.forEach((line, k) => {
+        const twin = line.cloneNode(true);
+        twin.classList.add('is-active', 'is-measuring');
+        twin.classList.remove('is-past');
+        Object.assign(twin.style, { transition: 'none', opacity: '0' });
+        line.parentElement.append(twin);
+        const box = twin.getBoundingClientRect();
+        lineWidths[k] = box.width;
+        lineHeights[k] = box.height;
+        const style = getComputedStyle(twin);
+        const scale = 2;
+        const pad = 4;
+        const ink = document.createElement('canvas');
+        ink.width = Math.ceil((box.width + pad * 2) * scale);
+        ink.height = Math.ceil((box.height + pad * 2) * scale);
+        const pen = ink.getContext('2d', { willReadFrequently: true });
+        pen.scale(scale, scale);
+        pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        pen.textBaseline = 'middle';
+        pen.fillStyle = '#fff';
+        const upper = style.textTransform === 'uppercase';
+        const walker = document.createTreeWalker(twin, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          for (let index = 0; index < node.length; index++) {
+            const glyph = upper ? node.data[index].toUpperCase() : node.data[index];
+            if (!glyph.trim()) continue;
+            range.setStart(node, index);
+            range.setEnd(node, index + 1);
+            const rect = range.getBoundingClientRect();
+            if (!rect.width) continue;
+            pen.fillText(glyph, rect.left - box.left + pad, (rect.top + rect.bottom) / 2 - box.top + pad);
+          }
+        }
+        twin.remove();
+        const alpha = pen.getImageData(0, 0, ink.width, ink.height).data;
+        const filled = [];
+        for (let index = 3; index < alpha.length; index += 4) if (alpha[index] > 110) filled.push((index - 3) / 4);
+        const count = Math.min(lineSlots, filled.length);
+        const cx = box.left + box.width / 2;
+        const cy = box.top + box.height / 2;
+        for (let slot = 0; slot < count; slot++) {
+          const pixel = filled[Math.floor(slot * filled.length / count)];
+          const x = box.left - pad + ((pixel % ink.width) + 0.5) / scale;
+          const y = box.top - pad + (Math.floor(pixel / ink.width) + 0.5) / scale;
+          // The last value marks a slot in use and carries how far along the line it sits.
+          const along = Math.min(1, Math.max(0, (x - box.left) / box.width));
+          linePoints.set([(x - cx) / view.width * 2, -(y - cy) / view.height * 2, k, 1 + along], (storyLineCount + k * lineSlots + slot) * 4);
+        }
+      });
+      return true;
+    }
+
+    // Each line's live centre and size against its settled size (spacing easing, growth as it leaves), read every frame.
+    function frameLines() {
+      const view = canvas.getBoundingClientRect();
+      story.querySelectorAll('.stage-story-line').forEach((line, k) => {
+        const box = line.getBoundingClientRect();
+        const x = box.left + box.width / 2 - view.left;
+        const y = box.top + box.height / 2 - view.top;
+        linePoints.set([x / view.width * 2 - 1, 1 - y / view.height * 2,
+          lineWidths[k] ? box.width / lineWidths[k] : 1, lineHeights[k] ? box.height / lineHeights[k] : 1], k * 4);
+      });
+    }
+
+    // The finale's light lands on points sampled from the signature's lettering, in clip space.
+    const wordTargets = 3000;
+    const wordCopies = 3;
+    const wordPoints = new Float32Array(wordTargets * 4);
+    let wordActive = false;
+    let wordKey = '';
+
+    // Draws the signature as the page sets it and keeps an even spread of its inked pixels.
+    function sampleWord() {
+      const name = story?.querySelector('.stage-story-name');
+      if (!name) return false;
+      // Wait for the page's fonts, or the grains copy a fallback face of another width.
+      if (document.fonts && document.fonts.status !== 'loaded') return false;
+      // Measure the inked text, not the element: a browser that sets the name wider than its box
+      // lets the text run past the box, and drawing into the box alone cut off both ends.
+      const textRange = document.createRange();
+      textRange.selectNodeContents(name);
+      const text = textRange.getBoundingClientRect();
+      const view = canvas.getBoundingClientRect();
+      const key = [text.left, text.top, text.width, text.height, view.width, view.height].join();
+      if (key === wordKey || text.width < 1 || view.width < 1) return false;
+      wordKey = key;
+      const pad = Math.ceil(text.height * 0.25);
+      const box = { left: text.left - pad, top: text.top, width: text.width + 2 * pad, height: text.height };
+      const w = Math.ceil(box.width);
+      const h = Math.ceil(box.height);
+      const ink = document.createElement('canvas');
+      ink.width = w;
+      ink.height = h;
+      const pen = ink.getContext('2d', { willReadFrequently: true });
+      const style = getComputedStyle(name);
+      const plain = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const italic = `italic ${plain}`;
+      pen.textBaseline = 'middle';
+      pen.fillStyle = '#fff';
+      // The name is set tight; without its letter spacing the grains land wider than the name.
+      pen.letterSpacing = style.letterSpacing;
+      pen.font = plain;
+      const first = pen.measureText('SEM ').width;
+      pen.font = italic;
+      const second = pen.measureText('studio').width;
+      const left = (w - first - second) / 2;
+      pen.font = plain;
+      pen.fillText('SEM ', left, h / 2);
+      pen.font = italic;
+      pen.fillText('studio', left + first, h / 2);
+      const alpha = pen.getImageData(0, 0, w, h).data;
+      const filled = [];
+      for (let index = 3; index < alpha.length; index += 4) if (alpha[index] > 128) filled.push((index - 3) / 4);
+      wordPoints.fill(0);
+      const count = Math.min(wordTargets, filled.length);
+      for (let slot = 0; slot < count; slot++) {
+        const pixel = filled[Math.floor(slot * filled.length / count)];
+        const x = box.left - view.left + (pixel % w) + 0.5;
+        const y = box.top - view.top + Math.floor(pixel / w) + 0.5;
+        wordPoints.set([x / view.width * 2 - 1, 1 - y / view.height * 2, 1, 0], slot * 4);
+      }
+      return true;
+    }
+    let starActive = false;
+    let restActive = false;
+    let playState = null;
+    function sparkAt(x, y, time) {
+      // A burst of pixels flying out from the hit point; the oldest sparks make room.
+      for (let k = 0; k < 10; k++) {
+        const heading = (k / 10 + 0.37 * Math.sin(time * 7.1 + k)) * Math.PI * 2;
+        const speed = 0.16 + 0.12 * ((k * 0.618 + time) % 1);
+        playState.sparks.push({ x, y, vx: speed * Math.cos(heading), vy: speed * Math.sin(heading), life: 1 });
+      }
+      playState.sparks.splice(0, Math.max(0, playState.sparks.length - playSparks));
+    }
+    function stepPlay(time, step) {
+      if (!playState) {
+        playState = {
+          balls: [
+            // Opposite corners of the screen, one far down the tunnel and one nearer the camera.
+            { angle: 0.8, radius: 1.15, turn: 0.95, swing: 0.42, born: 7.9, trail: [] },
+            { angle: 0.8 + Math.PI, radius: 1.35, turn: 0.95, swing: -0.36, born: 8.1, trail: [] },
+          ],
+          sparks: [],
+        };
+      }
+      playCells.fill(0);
+      playState.balls.forEach((ball, index) => {
+        if (time < ball.born) return;
+        ball.angle += ball.turn * step;
+        ball.radius += ball.swing * step;
+        const x = () => ball.radius * Math.cos(ball.angle);
+        const y = () => ball.radius * Math.sin(ball.angle);
+        // Bounce at the far end of the wall and partway toward the camera, like a ball off a
+        // paddle. The near part of the wall rushes past the camera with the rings, so the balls
+        // keep to the far part, which stays on screen through the chapter.
+        if ((ball.radius < 1.1 && ball.swing < 0) || (ball.radius > 1.38 && ball.swing > 0)) {
+          ball.swing = -ball.swing;
+          sparkAt(x(), y(), time);
+        }
+        ball.trail.push([x(), y()]);
+        if (ball.trail.length > playTrail - 1) ball.trail.shift();
+        const appear = Math.min(1, (time - ball.born) / 0.3);
+        const base = index * playTrail;
+        ball.trail.forEach(([tx, ty], age) => {
+          playCells.set([tx, ty, 0.5 * appear * age / playTrail, 0.012], (base + age) * 4);
+        });
+        playCells.set([x(), y(), 1.0 * appear, 0.02], (base + playTrail - 1) * 4);
+      });
+      const pixel = 0.03;
+      playState.sparks.forEach((spark, index) => {
+        spark.x += spark.vx * step;
+        spark.y += spark.vy * step;
+        spark.life -= 1.4 * step;
+        if (spark.life <= 0) return;
+        const x = Math.round(spark.x / pixel) * pixel;
+        const y = Math.round(spark.y / pixel) * pixel;
+        playCells.set([x, y, spark.life, 0.035], (playBalls * playTrail + index) * 4);
+      });
+    }
+    function buildWeb() {
+      let seed = 0x5e3d;
+      const random = () => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let mixed = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+        return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+      };
+      // Even density in the band between the third ring (radius 1) and the second, where it can be seen.
+      const nodes = [];
+      for (let index = 0; index < webNodes; index++) {
+        const radius = Math.sqrt(1.08 ** 2 + random() * (2.6 ** 2 - 1.08 ** 2));
+        const angle = random() * Math.PI * 2;
+        nodes.push([radius * Math.cos(angle), radius * Math.sin(angle), 0, random()]);
+      }
+      // Prim's spanning tree: every node joins one network by the shortest links, grown from the
+      // innermost node so the links can be lit in the order they reach out.
+      const distance = (a, b) => Math.hypot(nodes[a][0] - nodes[b][0], nodes[a][1] - nodes[b][1]);
+      const root = nodes.reduce((best, node, index) => (Math.hypot(node[0], node[1]) < Math.hypot(nodes[best][0], nodes[best][1]) ? index : best), 0);
+      const best = new Float64Array(webNodes).fill(Infinity);
+      const parent = new Int32Array(webNodes).fill(-1);
+      const inTree = new Uint8Array(webNodes);
+      const hops = new Int32Array(webNodes);
+      best[root] = 0;
+      const tree = [];
+      for (let step = 0; step < webNodes; step++) {
+        let next = -1;
+        for (let index = 0; index < webNodes; index++) {
+          if (!inTree[index] && (next === -1 || best[index] < best[next])) next = index;
+        }
+        inTree[next] = 1;
+        if (parent[next] !== -1) {
+          hops[next] = hops[parent[next]] + 1;
+          tree.push([parent[next], next]);
+        }
+        for (let index = 0; index < webNodes; index++) {
+          const reach = distance(next, index);
+          if (!inTree[index] && reach < best[index]) {
+            best[index] = reach;
+            parent[index] = next;
+          }
+        }
+      }
+      // Nodes light up as the network reaches them; each link is drawn from the node it grows from.
+      const deepest = Math.max(...hops);
+      const reached = (index) => 3.6 + 2.6 * hops[index] / deepest;
+      nodes.forEach((node, index) => { node[2] = reached(index); });
+      const links = tree.map(([from, to]) => [from, to, reached(from), 0]);
+      // A few extra links close loops between near nodes, so it reads as a mesh rather than a tree.
+      const joined = new Set(tree.map(([a, b]) => Math.min(a, b) + ':' + Math.max(a, b)));
+      nodes.forEach((node, index) => {
+        if (random() > 0.45) return;
+        let closest = -1;
+        for (let other = 0; other < webNodes; other++) {
+          const key = Math.min(index, other) + ':' + Math.max(index, other);
+          if (other === index || joined.has(key)) continue;
+          if (closest === -1 || distance(index, other) < distance(index, closest)) closest = other;
+        }
+        if (closest === -1 || distance(index, closest) > 0.24) return;
+        joined.add(Math.min(index, closest) + ':' + Math.max(index, closest));
+        links.push([index, closest, Math.max(reached(index), reached(closest)) + 0.2, 0]);
+      });
+      return { data: new Float32Array([...nodes, ...links].flat()), links: links.length };
+    }
+    let entryRingTime = 0;
+    let entryFadeTime = 0;
+    let approaching = stage.dataset.entry === 'entered' && !location.hash;
+    let lastTimestamp;
+    let lastOrbitTime = captionTime;
+    let orbitAngle = Math.PI;
+    let drag;
+    let suppressDragClick = false;
+    let openingScale = 1;
+    let slowFrames = 0;
+    function ease(low, high, value) {
+      const t = Math.max(0, Math.min(1, (value - low) / (high - low)));
+      return t * t * (3 - 2 * t);
+    }
+
+    function turnHome(angle) {
+      const circle = 2 * Math.PI;
+      orbitAngle = (orbitAngle + angle) % circle;
+      discSpin = (discSpin + angle) % circle;
+    }
+
+    function resetSurface() {
+      previousIcons = undefined;
+      previousSurfaceTime = undefined;
+      remainingTime = 0;
+      displacement.fill(0);
+      nextDisplacement.fill(0);
+      velocity.fill(0);
+    }
+
+    function integrateSurface(radius, fraction) {
+      const spacing = 2 * radius / (fieldSize - 1);
+      const stride = fieldSize * 4;
+      const stiffness = 1.65 ** 2 / (spacing * spacing);
+      for (let row = 1; row < fieldSize - 1; row++) {
+        const z = row * spacing - radius;
+        for (let col = 1; col < fieldSize - 1; col++) {
+          const x = col * spacing - radius;
+          const cell = row * stride + col * 4;
+          const distance = Math.hypot(x, z);
+          if (distance >= radius) continue;
+          const edge = 1 - ease(radius - 0.38, radius, distance);
+          let forceX = 0;
+          let forceY = 0;
+          let forceZ = 0;
+          let opposing = 0;
+
+          for (let i = 0; i < movers.length; i += 7) {
+            const strength = movers[i + 6];
+            if (strength <= 0) continue;
+            const vx = movers[i + 2];
+            const vz = movers[i + 3];
+            const dx = movers[i] + movers[i + 4] * fraction - x;
+            const dz = movers[i + 1] + movers[i + 5] * fraction - z;
+            const d2 = dx * dx + dz * dz;
+            const weight = strength * (1 - ease(0.24, 2.55 ** 2, d2));
+            if (weight <= 0) continue;
+
+            const speed = Math.hypot(vx, vz);
+            const fast = ease(0.08, 4.2, speed);
+            const pull = 14 + 32 * fast;
+            forceX += weight * (pull * dx + 1.35 * vx);
+            forceZ += weight * (pull * dz + 1.35 * vz);
+            const direction = -(dx * vx + dz * vz) / Math.max(0.25, Math.sqrt(d2) * speed);
+            forceY += weight * 8.5 * fast * (0.18 + 0.82 * direction);
+            opposing += weight;
+          }
+
+          const transportX = 0.17 * x - 0.12 * z;
+          const transportZ = 0.17 * z + 0.12 * x;
+          const upstreamX = cell + (transportX >= 0 ? -4 : 4);
+          const upstreamZ = cell + (transportZ >= 0 ? -stride : stride);
+          const invForces = edge / Math.max(1, opposing);
+          const damping = 4.4 + (1 - edge) * 11;
+          for (let axis = 0; axis < 3; axis++) {
+            const offset = cell + axis;
+            const height = displacement[offset];
+            const laplacian = displacement[offset - 4] + displacement[offset + 4]
+              + displacement[offset - stride] + displacement[offset + stride] - 4 * height;
+            const force = axis === 0 ? forceX : axis === 1 ? forceY : forceZ;
+            const spring = axis === 1 ? 16 : 24;
+            const acceleration = force * invForces + stiffness * laplacian - spring * height - damping * velocity[offset];
+            velocity[offset] += acceleration * fieldStep;
+            const transport = (Math.abs(transportX) * (displacement[upstreamX + axis] - height)
+              + Math.abs(transportZ) * (displacement[upstreamZ + axis] - height)) / spacing;
+            const limit = axis === 1 ? 0.28 : 0.78;
+            const next = height + (velocity[offset] + transport) * fieldStep;
+            nextDisplacement[offset] = Math.max(-limit, Math.min(limit, next));
+            if (Math.abs(next) > limit) velocity[offset] *= 0.45;
+          }
+        }
+      }
+      [displacement, nextDisplacement] = [nextDisplacement, displacement];
+    }
+
+    function advanceSurface(time, radius, leadFocus) {
+      const delta = Math.min(0.10, Math.max(0, time - (previousSurfaceTime ?? time)));
+      previousSurfaceTime = time;
+      if (motion.matches || time < captionTime - 1.30) return;
+
+      if (!previousIcons) previousIcons = orbit.slice(0, focusOffset);
+      for (let index = 0; index < categoryCount; index++) {
+        const pose = index * 4;
+        const mover = index * 7;
+        const dx = orbit[pose] - previousIcons[pose];
+        const dz = orbit[pose + 1] - previousIcons[pose + 1];
+        const velocityScale = Math.min(1 / Math.max(0.012, delta), 7 / Math.max(0.001, Math.hypot(dx, dz)));
+        const focus = expansion[index];
+        const visibility = orbit[rimOffset + pose + 3] * (1 - ease(0, 0.26, leadFocus - focus));
+        const movingOnPlate = focus < 0.025;
+        movers.set([previousIcons[pose], previousIcons[pose + 1],
+          movingOnPlate ? dx * velocityScale : 0, movingOnPlate ? dz * velocityScale : 0,
+          dx, dz, visibility], mover);
+      }
+
+      remainingTime += delta;
+      const steps = Math.min(9, Math.floor(remainingTime / fieldStep));
+      for (let step = 0; step < steps; step++) {
+        integrateSurface(radius, (step + 1) / steps);
+      }
+      remainingTime -= steps * fieldStep;
+      previousIcons.set(orbit.subarray(0, focusOffset));
+    }
+
+    // Keep the support points of each seed cloud for the opaque silhouette.
+    function sampleOutline(points, count) {
+      const indices = new Set();
+      for (let x = -2; x <= 2; x++) {
+        for (let y = -2; y <= 2; y++) {
+          for (let z = -2; z <= 2; z++) {
+            if (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) !== 2) continue;
+            let best = 0;
+            let extent = -Infinity;
+            for (let n = 0; n < count * 3; n += 3) {
+              const projected = points[n] * x + points[n + 1] * y + points[n + 2] * z;
+              if (projected > extent) {
+                best = n;
+                extent = projected;
+              }
+            }
+            indices.add(best);
+          }
+        }
+      }
+      return Array.from(indices, (n) => points.slice(n, n + 3));
+    }
+
+    function appendSilhouetteTriangle(a, b, c) {
+      for (const [x, y, depth] of [a, b, c]) {
+        silhouetteVertices[silhouetteLength++] = x * 2 / viewWidth - 1;
+        silhouetteVertices[silhouetteLength++] = 1 - y * 2 / viewHeight;
+        silhouetteVertices[silhouetteLength++] = depth / (depth + 1);
+      }
+    }
+
+    function appendGlobeSilhouette(points, frontCenter) {
+      if (points.length < 3) return;
+      points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      function halfHull(points) {
+        const result = [];
+        for (const point of points) {
+          while (result.length >= 2) {
+            const a = result.at(-2);
+            const b = result.at(-1);
+            if ((b[0] - a[0]) * (point[1] - a[1]) > (b[1] - a[1]) * (point[0] - a[0])) break;
+            result.pop();
+          }
+          result.push(point);
+        }
+        result.pop();
+        return result;
+      }
+      const hull = halfHull(points).concat(halfHull(points.reverse()));
+      for (let n = 0; n < hull.length; n++) {
+        appendSilhouetteTriangle(frontCenter, hull[n], hull[(n + 1) % hull.length]);
+      }
+    }
+
+    function setSculptureRotation(index, time, upright) {
+      const age = motion.matches ? 0 : Math.max(0, time - 4.65);
+      const turn = period => 2 * Math.PI * (age % period) / period;
+      const swing = 18 * Math.PI / 180;
+      const yaw = index === 1 ? -turn(58) : swing * Math.sin(turn(14));
+      const cosine = Math.cos(yaw);
+      const sine = Math.sin(yaw);
+      const uprightCos = Math.cos(upright);
+      const uprightSin = Math.sin(upright);
+      // Stand the guitar up before spinning. Particles, normals and the depth mesh share these rows.
+      orbit.set([
+        cosine * uprightCos, -cosine * uprightSin, sine, pivotHeights[index],
+        uprightSin, uprightCos, 0, 0,
+        -sine * uprightCos, sine * uprightSin, cosine, 0,
+      ], rotationOffset + index * 12);
+    }
+
+    function appendMeshSilhouette({ positions, indices }, projectLocal) {
+      const projected = [];
+      for (let offset = 0; offset < positions.length; offset += 3) {
+        const point = projectLocal(positions[offset], positions[offset + 1], positions[offset + 2]);
+        // Bias the mesh behind its surface grains while still masking the scene.
+        point[2] += 0.010;
+        projected.push(point);
+      }
+      for (let offset = 0; offset < indices.length; offset += 3) {
+        appendSilhouetteTriangle(projected[indices[offset]], projected[indices[offset + 1]],
+          projected[indices[offset + 2]]);
+      }
+      return projected.reduce((crown, point) => point[1] < crown[1] ? point : crown, projected[0]);
+    }
+
+    function setDeckItems() {
+      deckItems = projectList ? [...projectList.children].slice(0, maxDeckProjects) : [];
+      deckFocus = -1;
+      detailSpread = 0;
+      lastDeckWheel = -Infinity;
+      deckAngle = 0;
+      deckTarget = 0;
+      requestedProjectStep = undefined;
+    }
+
+    function nearestDeckStep(angle = deckAngle) {
+      return Math.round(-angle / deckSpacing);
+    }
+
+    function projectAt(step) {
+      const count = deckItems.length;
+      return ((step % count) + count) % count;
+    }
+
+    function turnToProject(index, open = false) {
+      const step = nearestDeckStep(deckTarget);
+      const count = deckItems.length;
+      const forward = (index - projectAt(step) + count) % count;
+      const offset = forward > count / 2 ? forward - count : forward;
+      requestedProjectStep = open ? step + offset : undefined;
+      deckTarget = -(step + offset) * deckSpacing;
+      schedule();
+    }
+
+    function frameDeck(frame) {
+      const focus = Math.max(...expansion);
+      const blend = deckItems.length ? ease(0.27, 0.98, focus) : 0;
+      const show = deckItems.length ? ease(0.64, 0.96, focus) : 0;
+      deckPose[0] = blend;
+      deckPose[1] = 0;
+      deckPose[3] = 0;
+      discTransform.set([0, 1, 1, 0]);
+      deck[0] = show;
+      projection[2] = 0;
+      projection[3] = discSpin - frame[0] * 0.12 + deckAngle * blend;
+      const onDeck = deckItems.length > 0 && (blend > 0 || selection !== -1);
+      const mobile = compactDeck.matches;
+      stage.toggleAttribute('data-deck', onDeck);
+      stage.toggleAttribute('data-deck-ready', show > 0.70 && selection !== -1);
+      stage.toggleAttribute('data-deck-moving', mobile && onDeck
+        && Math.abs(deckAngle + nearestDeckStep() * deckSpacing) > 0.14);
+      if (!onDeck) {
+        if (projectMenu && selection === -1) projectMenu.hidden = true;
+        return;
+      }
+      if (blend <= 0) return;
+
+      const radiusPixels = mobile ? Math.min(viewWidth * 1.6, viewHeight * 0.78) : Math.min(viewHeight * 1.08, viewWidth * 0.54);
+      const halfWidth = Math.min(viewWidth * (mobile ? 0.40 : 0.1325), viewHeight * (mobile ? 0.25 : 0.40));
+      const halfHeight = halfWidth * (2 / 3);
+      const neighborWidth = halfWidth * Math.cos(neighborTilt) + halfHeight * Math.sin(neighborTilt);
+      const trackPixels = mobile
+        ? Math.max(0, neighborWidth - viewWidth * 0.12) / (1 - Math.cos(deckSpacing))
+        : radiusPixels * 0.74;
+      stage.style.setProperty('--deck-card-half-height', halfHeight.toFixed(2) + 'px');
+      stage.style.setProperty('--deck-card-half-width', halfWidth.toFixed(2) + 'px');
+      const centerX = viewWidth * 0.5 - trackPixels;
+      const unitsPerPixel = frame[7] / radiusPixels;
+      deck[1] = halfWidth * unitsPerPixel;
+      deck[2] = halfHeight * unitsPerPixel;
+      deckPose[2] = trackPixels * unitsPerPixel;
+      // Stretch the same left-curving orbit vertically so both neighboring
+      // cards peek in from the edges without occupying the caption area.
+      const neighborReach = halfWidth * Math.sin(neighborTilt) + halfHeight * Math.cos(neighborTilt);
+      const titleRoom = mobile ? 105 : viewHeight * 0.05 + Math.min(viewWidth * 0.075, viewHeight * 0.12) + 16;
+      const edgeBand = Math.min(mobile ? viewWidth * 0.31 : Infinity, viewHeight * (mobile ? 0.22 : 0.25),
+        Math.max(viewHeight * 0.055, viewHeight * 0.5 - halfHeight - titleRoom));
+      // Move the common center offscreen, retaining the previous neighbor positions.
+      const previousRadius = trackPixels * (mobile ? 1 : 0.55);
+      const orbitRadius = Math.max(previousRadius, viewWidth * 0.62);
+      const slotPhase = Math.acos(1 - previousRadius / orbitRadius * (1 - Math.cos(deckSpacing)));
+      deckHorizontalRadius = orbitRadius * unitsPerPixel;
+      deckVerticalRadius = (viewHeight * 0.5 - edgeBand + neighborReach) / Math.sin(slotPhase) * unitsPerPixel;
+      deckPhaseScale = slotPhase / deckSpacing;
+      const discCenter = deckPose[2] - deckHorizontalRadius;
+      const rimScale = (orbitRadius + halfWidth * 0.75) / orbitRadius;
+      discTransform.set([
+        discCenter * blend,
+        1 + (deckHorizontalRadius * rimScale / frame[7] - 1) * blend,
+        1 + (deckVerticalRadius * rimScale / frame[7] - 1) * blend,
+        0,
+      ]);
+      deckPose[3] = mobile ? -show : 0;
+      projection[1] *= 1 - blend;
+      const radiusNdc = 2 * radiusPixels / viewHeight;
+      const topHeight = 0.55 + 3.70 * projection[0] * frame[7] / radiusNdc;
+      frame[8] += (topHeight - frame[8]) * blend;
+      frame[9] *= 1 - blend;
+      frame[10] += (0.55 - frame[10]) * blend;
+      frame[11] += (3.70 - frame[11]) * blend;
+      deckPose[1] = (2 * centerX / viewWidth - 1) * blend;
+    }
+
+    function projectBounds(project, x, z, angle, y, halfWidth, halfHeight) {
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+      const corners = [];
+      for (const u of [-halfWidth, halfWidth]) {
+        for (const v of [-halfHeight, halfHeight]) {
+          const [px, py] = project(x + u * cos - v * sin, y, z + u * sin + v * cos);
+          corners.push([px, py]);
+          left = Math.min(left, px);
+          right = Math.max(right, px);
+          top = Math.min(top, py);
+          bottom = Math.max(bottom, py);
+        }
+      }
+      return { left, right, top, bottom, corners };
+    }
+
+    function hitsDeckCard(bounds, x, y) {
+      if (x < bounds.left || x > bounds.right || y < bounds.top || y > bounds.bottom) return false;
+      const [a, b, c, d] = bounds.corners;
+      const sides = [[a, b], [b, d], [d, c], [c, a]];
+      const crosses = sides.map(([[x0, y0], [x1, y1]]) => (x1 - x0) * (y - y0) - (y1 - y0) * (x - x0));
+      return crosses.every(value => value >= 0) || crosses.every(value => value <= 0);
+    }
+
+    function nearestCardEdge(bounds, x, y) {
+      const corners = bounds.corners;
+      const local = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+      let nearest = Infinity;
+      let angle = 0;
+      let contactX, contactY;
+      for (const [start, end] of [[0, 1], [1, 3], [3, 2], [2, 0]]) {
+        const [ax, ay] = corners[start];
+        const [bx, by] = corners[end];
+        const dx = bx - ax;
+        const dy = by - ay;
+        const along = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / Math.max(1, dx * dx + dy * dy)));
+        const distance = Math.hypot(x - ax - dx * along, y - ay - dy * along);
+        if (distance < nearest) {
+          nearest = distance;
+          contactX = ax + dx * along;
+          contactY = ay + dy * along;
+          const [u0, v0] = local[start];
+          const [u1, v1] = local[end];
+          angle = Math.atan2(v0 + (v1 - v0) * along, u0 + (u1 - u0) * along);
+        }
+      }
+      return { angle, distance: nearest, contactX, contactY };
+    }
+
+    function updatePointerFrame(pointer) {
+      pointerFrame.set(pointer ? [
+        2 * pointer.x / viewWidth - 1,
+        1 - 2 * pointer.y / viewHeight,
+        1,
+        0,
+      ] : [0, 0, 0, 0]);
+    }
+
+    function placeDeckProjects(project) {
+      const count = deckItems.length;
+      const windowRadius = Number(count > 1);
+      deck[3] = count ? 1 + 2 * windowRadius : 0;
+      if (!count || deck[0] <= 0) return;
+      const step = nearestDeckStep();
+      const current = projectAt(step);
+      if (current !== deckFocus) {
+        deckFocus = current;
+        stage.dispatchEvent(new CustomEvent('entrance:project-focus', { detail: current }));
+      }
+      const radius = deckPose[2];
+      const detailShowing = detailDialog?.open && !detailDialog.hasAttribute('data-folding');
+      const direction = detailShowing ? 1 : -1;
+      detailSpread = motion.matches ? Number(detailShowing)
+        : Math.max(0, Math.min(1, detailSpread + direction * particleDelta / (detailShowing ? 0.42 : 0.60)));
+      const exitDistance = deck[2] * 3.8 * ease(0, 1, detailSpread);
+      const pointer = deckPointer;
+      const pointerEnabled = Boolean(pointer && !motion.matches && selection !== -1
+        && !detailDialog?.open && stage.hasAttribute('data-deck-ready'));
+      const enabled = pointerEnabled && !drag?.active;
+      updatePointerFrame(pointerEnabled ? pointer : null);
+      const visibleTiles = new Map();
+      visibleDeckSlots.length = 0;
+      for (let offset = -windowRadius; offset <= windowRadius; offset++) {
+        const key = step + offset;
+        const index = projectAt(key);
+        const angle = key * deckSpacing + deckAngle;
+        const phase = angle * deckPhaseScale;
+        const x = radius + deckHorizontalRadius * (Math.cos(phase) - 1);
+        const z = deckVerticalRadius * Math.sin(phase) + offset * exitDistance;
+        const tilt = angle * neighborTilt / deckSpacing;
+        const idle = projectBounds(project, x, z, tilt, 0.55, deck[1], deck[2]);
+        visibleDeckSlots.push({ index, offset, angle, tilt, x, z, key, idle, bounds: idle, focused: offset === 0 });
+      }
+      let hoveredCard;
+      let nearestGap;
+      const gapPull = new Float32Array(visibleDeckSlots.length);
+      const gapDistance = new Array(visibleDeckSlots.length - 1).fill(Infinity);
+      if (enabled) {
+        for (let gap = 0; gap < visibleDeckSlots.length - 1; gap++) {
+          const from = visibleDeckSlots[gap];
+          const to = visibleDeckSlots[gap + 1];
+          const startX = from.x - Math.sin(from.tilt) * deck[2];
+          const startZ = from.z + Math.cos(from.tilt) * deck[2];
+          const endX = to.x + Math.sin(to.tilt) * deck[2];
+          const endZ = to.z - Math.cos(to.tilt) * deck[2];
+          let nearest = Infinity;
+          // Test the projected segments, not just their endpoints. The outer
+          // artwork and the center one can be several hundred pixels apart.
+          let previous;
+          const samples = 16;
+          for (let sample = 0; sample <= samples; sample++) {
+            const progress = sample / samples;
+            const curve = progress * progress * (3 - 2 * progress);
+            const height = 0.572 + Math.sin(progress * Math.PI) * 0.0615;
+            const [x, y] = project(startX + (endX - startX) * curve, height,
+              startZ + (endZ - startZ) * progress);
+            if (previous) {
+              const dx = x - previous.x;
+              const dy = y - previous.y;
+              const px = pointer.x - previous.x;
+              const py = pointer.y - previous.y;
+              const t = Math.max(0, Math.min(1, (dx * px + dy * py) / Math.max(1, dx * dx + dy * dy)));
+              const distance = Math.hypot(px - dx * t, py - dy * t);
+              nearest = Math.min(nearest, distance);
+              if (distance < 28 && (!nearestGap || distance < nearestGap.distance)) {
+                nearestGap = { key: from.key, distance, position: (sample - 1 + t) / samples,
+                  contactX: previous.x + dx * t, contactY: previous.y + dy * t };
+              }
+            }
+            previous = { x, y };
+          }
+          gapDistance[gap] = nearest;
+          const strength = (1 - ease(24, 180, nearest)) * 0.72;
+          gapPull[gap] = Math.max(gapPull[gap], strength);
+          gapPull[gap + 1] = Math.max(gapPull[gap + 1], strength);
+        }
+      }
+      visibleDeckSlots.forEach((slot, at) => {
+        const { angle, tilt, index, x, z, idle, focused } = slot;
+        const { left, right, top, bottom } = idle;
+        const interactive = enabled && Math.abs(angle) < 1.43;
+        const dx = interactive ? Math.max(left - pointer.x, pointer.x - right, 0) : Infinity;
+        const dy = interactive ? Math.max(top - pointer.y, pointer.y - bottom, 0) : Infinity;
+        const amount = Math.max(1 - ease(0, 116, Math.hypot(dx, dy)), gapPull[at]);
+        const nx = interactive ? Math.max(-1, Math.min(1, (2 * pointer.x - left - right) / (right - left))) : 0;
+        const ny = interactive ? Math.max(-1, Math.min(1, (2 * pointer.y - top - bottom) / (bottom - top))) : 0;
+        const scale = 1 + (focused ? 0.09 : 0.12) * amount;
+        const cardX = x + 0.12 * deck[1] * nx * amount;
+        const cardZ = z + 0.12 * deck[2] * ny * amount;
+        deckTiles.set([cardX, cardZ, tilt, Number(deckItems[index].dataset.projectArt)], at * 4);
+        tileHover.set([amount, scale, angle, 0], at * 4);
+        slot.bounds = amount > 0
+          ? projectBounds(project, cardX, cardZ, tilt, 0.55 + 0.075 * amount, deck[1] * scale, deck[2] * scale)
+          : idle;
+        const onCard = interactive && (hitsDeckCard(idle, pointer.x, pointer.y)
+          || hitsDeckCard(slot.bounds, pointer.x, pointer.y));
+        if (onCard && (!hoveredCard || Math.abs(angle) < Math.abs(hoveredCard.angle))) hoveredCard = slot;
+        const previous = visibleTiles.get(index);
+        if (!previous || Math.abs(angle) < Math.abs(previous.angle)) visibleTiles.set(index, slot);
+      });
+      if (!enabled || (hoveredCard && !flowRelease?.burst)) flowRelease = undefined;
+      if (enabled && !hoveredCard && lastHoveredCard) {
+        const contact = nearestCardEdge(lastHoveredCard.bounds, pointer.x, pointer.y);
+        flowRelease = {
+          position: contact.angle,
+          contactX: contact.contactX, contactY: contact.contactY,
+          key: lastHoveredCard.key,
+          started: elapsed,
+          progress: 0,
+        };
+      } else if (!hoveredCard && !flowRelease && nearestGap) {
+        flowRelease = { ...nearestGap, gap: true, started: elapsed, progress: 0 };
+      }
+      edgeRelease[0] = 0;
+      if (flowRelease) {
+        const release = flowRelease;
+        const slot = visibleDeckSlots.findIndex(item => item.key === release.key);
+        if (slot < 0 || (release.gap && slot >= gapDistance.length)) {
+          flowRelease = undefined;
+        } else {
+          const { distance } = nearestCardEdge(visibleDeckSlots[slot].bounds, pointer.x, pointer.y);
+          const nearFlow = release.gap ? gapDistance[slot] < 152
+            : Math.min(distance, gapDistance[slot - 1] ?? Infinity, gapDistance[slot] ?? Infinity) < 152;
+          // Freeze the tip at the break point even if the pointer skips past it in one frame.
+          const dx = pointer.x - release.contactX;
+          const dy = pointer.y - release.contactY;
+          const span = Math.hypot(dx, dy);
+          const breakLength = 220;
+          if (!release.burst && span >= breakLength) {
+            const fraction = breakLength / span;
+            release.burst = [
+              2 * (release.contactX + dx * fraction) / viewWidth - 1,
+              1 - 2 * (release.contactY + dy * fraction) / viewHeight,
+            ];
+            release.progress = 0.67;
+          } else if (nearFlow && !release.burst) {
+            release.progress = release.progress > 0.32
+              ? release.progress + (0.32 - release.progress) * releaseEase
+              : Math.min(0.32, release.progress + particleDelta / 0.87);
+          } else {
+            release.progress += particleDelta / 1.45;
+            if (release.progress >= 0.67 && !release.burst) {
+              release.burst = [pointerFrame[0], pointerFrame[1]];
+            }
+          }
+          if (release.progress >= 1) flowRelease = undefined;
+          else {
+            edgeRelease.set([(slot + 1) * (release.gap ? -1 : 1), release.position, release.progress, release.started]);
+            releasePointer.set(release.burst ?? pointerFrame.subarray(0, 2), 2);
+          }
+        }
+      }
+      lastHoveredCard = hoveredCard;
+
+      if (stage.hasAttribute('data-music-preview')) {
+        const focus = visibleTiles.get(current)?.bounds;
+        if (focus) {
+          stage.style.setProperty('--music-card-bottom', focus.bottom.toFixed(2) + 'px');
+          stage.style.setProperty('--music-card-top', focus.top.toFixed(2) + 'px');
+          stage.style.setProperty('--music-card-left', focus.left.toFixed(2) + 'px');
+        }
+      }
+      deckItems.forEach((item, index) => {
+        const tile = visibleTiles.get(index);
+        if (item.classList.contains('music-deck-tile')) {
+          item.toggleAttribute('data-music-visible', Boolean(tile));
+        }
+        item.inert = !tile;
+        if (!tile) return;
+        const { angle, bounds: { left, right, top, bottom } } = tile;
+        item.style.setProperty('--disc-project-left', left.toFixed(2) + 'px');
+        item.style.setProperty('--disc-project-top', top.toFixed(2) + 'px');
+        item.style.setProperty('--disc-project-width', Math.max(44, right - left).toFixed(2) + 'px');
+        item.style.setProperty('--disc-project-height', Math.max(44, bottom - top).toFixed(2) + 'px');
+        item.style.setProperty('--disc-project-focus', (1 - ease(0.13, 0.82, Math.abs(angle))).toFixed(3));
+        item.inert = right <= 0 || left >= viewWidth || bottom <= 0 || top >= viewHeight || Math.abs(angle) >= 1.55;
+      });
+    }
+
+    function placeCategories(frame) {
+      const [cameraY, cameraZ, aimY, focalLength] = frame.subarray(8, 12);
+      const aspect = viewWidth / viewHeight;
+      const focal = focalLength * projection[0] * viewHeight / 2;
+      const length = Math.hypot(aimY - cameraY, cameraZ);
+      const forwardY = (aimY - cameraY) / length;
+      const forwardZ = -cameraZ / length;
+      const climb = Math.max(0, Math.min(1, (cameraY - 1.69) / 11.51));
+      const shift = 0.026 * projection[1] * (1 - climb * climb * (3 - 2 * climb)) + projection[2];
+      const fit = Math.max(0, Math.min(1, (aspect - 0.55) / 0.67));
+      const compact = fit * fit * (3 - 2 * fit);
+
+      function project(x, y, z) {
+        const depth = (y - cameraY) * forwardY + (z - cameraZ) * forwardZ;
+        const vertical = -(y - cameraY) * forwardZ + (z - cameraZ) * forwardY;
+        return [(1 + deckPose[1]) * viewWidth / 2 + focal * x / depth,
+          (1 - shift) * viewHeight / 2 - focal * vertical / depth, depth];
+      }
+
+      placeDeckProjects(project);
+      const discBase = 0.57;
+      centerDepth = project(0, discBase, 0)[2];
+
+      const musicDeckPose = desktop.matches ? deckPose[0] * ease(0.03, 0.45, expansion[musicIndex]) : 0;
+      let musicDeckScaleLimit = Infinity;
+      if (musicDeckPose > 0) {
+        const cardLeft = project(deckPose[2] - deck[1], 0.55, 0)[0];
+        const inset = Math.max(24, viewWidth * 0.022);
+        // Preserve the scale from the horizontal deck pose.
+        musicDeckScaleLimit = Math.max(0.24, (cardLeft * 0.5 - inset) * centerDepth / (focal * 1.20));
+      }
+
+      function centeredScale(index, yaw) {
+        const fit = fits[index];
+        if (fit.width === viewWidth && fit.height === viewHeight && fit.yaw === yaw) return fit.scale;
+        const cos = Math.cos(yaw);
+        const sin = Math.sin(yaw);
+        const depth = (discBase - cameraY) * forwardY - cameraZ * forwardZ;
+        const vertical = -(discBase - cameraY) * forwardZ - cameraZ * forwardY;
+        const sideSpace = viewWidth * 0.45 - 6;
+        const topSpace = (1 - shift) * viewHeight / 2 - viewHeight * 0.08 - 9;
+        const points = sculpturePoints[index];
+        let limit = (0.76 + compact * 0.24) * 0.80 * pickedScale[index];
+        for (let offset = 0; offset < points.length; offset += 3) {
+          const x = points[offset];
+          const y = points[offset + 1];
+          const z = points[offset + 2];
+          const right = x * cos - z * sin;
+          const back = x * sin + z * cos;
+          const depthStep = y * forwardY + back * forwardZ;
+          const verticalStep = -y * forwardZ + back * forwardY;
+          const sideStep = focal * Math.abs(right) - sideSpace * depthStep;
+          const topStep = focal * verticalStep - topSpace * depthStep;
+          if (sideStep > 0) limit = Math.min(limit, sideSpace * depth / sideStep);
+          if (topStep > 0) limit = Math.min(limit, (topSpace * depth - focal * vertical) / topStep);
+        }
+        Object.assign(fit, { width: viewWidth, height: viewHeight, yaw, scale: limit });
+        return limit;
+      }
+
+      const heights = [0.67, 0.98, 0.89, 0.70, 0.92];
+      const desktopDeckScales = [0.80, 0.80, 0.65, 0.80, 0.80];
+      const showLabels = frame[0] >= captionTime;
+      orbitMetadata[2] = viewWidth;
+      orbitMetadata[3] = viewHeight;
+      silhouetteLength = 0;
+      for (const range of silhouetteRanges) range[1] = 0;
+      const leadFocus = Math.max(...expansion);
+      links.forEach((link, index) => {
+        const focus = expansion[index];
+        const phase = orbitAngle + index * 2 * Math.PI / categoryCount;
+        const normalX = Math.cos(phase) * 1.88;
+        const normalZ = Math.sin(phase) * 1.87;
+        const position = ease(0, 0.46, focus);
+        const resolve = 1;
+        const x = normalX * (1 - position);
+        const z = normalZ * (1 - position);
+        const facing = Math.atan2(normalX, cameraZ - normalZ);
+        // The four solid models are baked facing +Z. Face that plane toward
+        // the camera before applying the separate, symmetric local swing.
+        const orbitYaw = index === 1 ? facing + 0.75
+          : meshes[index] ? facing
+            : -facing + Math.sin(phase) * 0.11 + 0.04;
+        const deckBlend = deckPose[0] * ease(0.03, 0.45, focus);
+        const upright = index === musicIndex ? musicDeckPose : 0;
+        const entranceYaw = orbitYaw * (1 - position) + pickedYaw[index] * position;
+        const yaw = entranceYaw * (1 - upright) + 0.20 * upright;
+        iconDepth[index] = project(normalX, rimHeight, normalZ)[2];
+        const hover = motion.matches ? 0
+          : 0.03 * ease(0.73, 1, focus) * (0.5 + 0.5 * Math.sin(frame[0] * (2 * Math.PI / 11)));
+        const base = rimHeight * (1 - position) + discBase * position + hover;
+        const normalScale = (0.76 + compact * 0.24) * 0.80;
+        const targetScale = position > 0 ? centeredScale(index, pickedYaw[index]) : normalScale;
+        const deckScale = normalScale * (desktop.matches ? desktopDeckScales[index] : 0.42);
+        const fittedDeckScale = index === musicIndex ? Math.min(deckScale, musicDeckScaleLimit) : deckScale;
+        const selectedScale = targetScale + (fittedDeckScale - targetScale) * deckPose[0];
+        const homeScale = index === musicIndex ? normalScale * 1.42 : normalScale;
+        const scale = homeScale + (selectedScale - homeScale) * position;
+        orbit.set([x, z, yaw, base], index * 4);
+        orbit[focusOffset + index] = focus;
+        orbit.set([normalX, normalZ, scale, resolve], rimOffset + index * 4);
+
+        setSculptureRotation(index, frame[0], upright * Math.PI / 2);
+        const row = rotationOffset + index * 12;
+        let meshCrown;
+        if (filledCategories.includes(index) && frame[0] >= captionTime
+            && resolve * (1 - ease(0, 0.26, leadFocus - focus)) >= 0.75) {
+          const cosine = Math.cos(yaw);
+          const sine = Math.sin(yaw);
+          const tilt = index === 1 ? 0 : deckBlend;
+          const tiltCos = Math.cos(-1.36 * tilt);
+          const tiltSin = Math.sin(-1.36 * tilt);
+          const projectLocal = (u, v, w) => {
+            const pivot = orbit[row + 3];
+            const y = v - pivot;
+            const spunX = orbit[row] * u + orbit[row + 1] * y + orbit[row + 2] * w;
+            const spunY = orbit[row + 4] * u + orbit[row + 5] * y + orbit[row + 6] * w + pivot;
+            const spunZ = orbit[row + 8] * u + orbit[row + 9] * y + orbit[row + 10] * w;
+            const rotatedY = (spunY - 0.43) * tiltCos - spunZ * tiltSin + 0.43 + 0.20 * tilt;
+            const rotatedZ = (spunY - 0.43) * tiltSin + spunZ * tiltCos;
+            return project(x + (spunX * cosine - rotatedZ * sine) * scale,
+              base + rotatedY * scale, z + (spunX * sine + rotatedZ * cosine) * scale);
+          };
+          const first = silhouetteLength / silhouetteStride;
+          if (index === 1) {
+            const y = base + 0.49 * scale;
+            const nearSurface = 0.49 * scale / Math.hypot(x, cameraY - y, cameraZ - z);
+            const frontCenter = project(x * (1 - nearSurface), y + (cameraY - y) * nearSurface,
+              z + (cameraZ - z) * nearSurface);
+            appendGlobeSilhouette(globeOutline.map(([u, v, w]) => projectLocal(u, v, w)), frontCenter);
+          } else {
+            meshCrown = appendMeshSilhouette(meshes[index], projectLocal);
+          }
+          silhouetteRanges[index] = [first, silhouetteLength / silhouetteStride - first];
+        }
+
+        const [centerX, footY, depth] = project(x, base - 0.10, z + 0.14);
+        const crown = project(x, base + heights[index] * scale, z);
+        const [crownX, crownY, crownDepth] = meshCrown ? [crown[0], meshCrown[1], meshCrown[2]] : crown;
+        const [, deckLabelY, deckLabelDepth] = project(x, base + 0.25 * scale, z - 0.66 * scale);
+        const labelBlend = deckPose[0] * focus;
+        const deckCaptionY = crownY - 17 + (deckLabelY + 5 - crownY) * labelBlend;
+        const labelY = Math.max(17, deckCaptionY - Math.max(0, deckCaptionY - crownY + 17) * upright);
+        const width = Math.max(58, Math.min(viewWidth - 12, 1.63 * focal * scale / depth));
+        if (index === selection) {
+          stage.style.setProperty('--project-side', Math.ceil(width / 2 + 22) + 'px');
+        }
+        const left = Math.min(viewWidth - width - 5, Math.max(5, crownX - width / 2));
+        const top = labelY - 14;
+        const height = Math.max(44, footY - top + 8);
+        const figureCenter = (footY + crownY) / 2;
+        hitFigures.set([centerX, figureCenter, width / 2, Math.max(20, (footY - crownY) / 2)], index * 4);
+        const labelCenter = left + width / 2 + (crownX - left - width / 2) * labelBlend;
+        figureDepth[index] = depth;
+        orbit.set([
+          labelCenter * 2 / viewWidth - 1,
+          1 - labelY * 2 / viewHeight,
+          crownDepth + (deckLabelDepth - crownDepth) * labelBlend,
+          showLabels && !link.inert ? resolve : 0,
+        ], labelOffset + index * 4);
+        link.style.setProperty('--orbit-x', left.toFixed(2) + 'px');
+        link.style.setProperty('--orbit-y', top.toFixed(2) + 'px');
+        link.style.setProperty('--orbit-width', width.toFixed(2) + 'px');
+        link.style.setProperty('--orbit-height', height.toFixed(2) + 'px');
+        link.style.zIndex = String(Math.round((16 - crownDepth) * 100));
+      });
+      iconOrder.sort((a, b) => figureDepth[a] - figureDepth[b]);
+      advanceSurface(frame[0], frame[7], leadFocus);
+      device.queue.writeBuffer(orbitBuffer, 0, orbit);
+      device.queue.writeBuffer(surfaceBuffer, 0, displacement);
+      if (silhouetteLength) {
+        device.queue.writeBuffer(silhouetteBuffer, 0, silhouetteVertices.subarray(0, silhouetteLength));
+      }
+    }
+
+    function useFallback() {
+      exited = true;
+      cancelAnimationFrame(scheduled);
+      setSelection(-1);
+      stage.removeAttribute('data-deck');
+      stage.removeAttribute('data-deck-ready');
+      stage.dataset.renderer = 'fallback';
+    }
+
+    try {
+      const { instance } = await WebAssembly.instantiate(Uint8Array.from(atob(program.wasm), (letter) => letter.charCodeAt(0)), {
+        gpu: {
+          upload_frame(address, length) {
+            cameraFrame.set(new Float32Array(compiled.memory.buffer, address, length / 4));
+            frameDeck(cameraFrame);
+            const openingHeld = holdingOpening();
+            const opening = approaching || openingHeld;
+            const descentBlend = approachTime >= approachDuration ? 1 - ease(0, 2.46, elapsed) : 0;
+            if (opening || descentBlend > 0) {
+              const openingHeight = Math.min(innerHeight, viewHeight);
+              const diameter = Math.min(173, viewWidth * 0.58, openingHeight * 0.45);
+              const discTop = 0.55;
+              const framing = cameraFrame[7] * 3.40 * projection[0] * viewHeight;
+              const targetDistance = Math.min(13.2 - discTop, framing / (0.64 * Math.min(viewWidth, openingHeight)));
+              if (opening) {
+                const progress = Math.min(1, approachTime / artDuration);
+                const growth = 0.24 * ease(0, 1, progress) + 0.76 * ease(0, 1, progress * progress);
+                cameraFrame[8] = discTop + framing / (diameter + growth * (framing / targetDistance - diameter));
+                const lift = Math.max(10.5, Math.min(52, 254.9 - openingHeight * 0.52));
+                projection[2] = 2 * lift * (1 - ease(0, ringLeadSeconds, approachTime)) / viewHeight;
+                deckPose[3] = 1 - ease(artDuration - artBackgroundFade, artDuration, approachTime);
+              } else {
+                // Fade a tighter overhead crop on narrow screens into the existing crane move.
+                cameraFrame[8] -= (13.2 - discTop - targetDistance) * descentBlend;
+              }
+            }
+            device.queue.writeBuffer(uniformBuffer, 0, cameraFrame);
+            if (showCategories && !openingHeld) placeCategories(cameraFrame);
+            device.queue.writeBuffer(uniformBuffer, frameUniformBytes, browserFrame);
+          },
+          draw_scene(layer, vertices, count, firstInstance) {
+            pass.setBindGroup(0, groups.bindGroup);
+            if (layer === 0) {
+              if (stage.dataset.entry === 'waiting') {
+                if (!motion.matches) {
+                  pass.setPipeline(groups.mediaArt);
+                  pass.draw(6, grainsPerRing);
+                }
+                return;
+              }
+              pass.setPipeline(groups.scene);
+              pass.draw(vertices, count, 0, firstInstance);
+              if (media[1] > 0 && media[0] < artDuration) {
+                if (starActive) {
+                  pass.setPipeline(groups.stars);
+                  pass.draw(6, starCount * 4);
+                }
+                pass.setPipeline(groups.mediaArt);
+                pass.draw(6, grainsPerRing * (ringCount + trailRings));
+                if (sandActive) {
+                  pass.setPipeline(groups.sand);
+                  pass.setBindGroup(1, groups.sandRender);
+                  pass.draw(6, sandGrains);
+                }
+                if (webActive) {
+                  pass.setPipeline(groups.web);
+                  pass.setBindGroup(1, groups.webRender);
+                  pass.draw(6, webNodes + groups.webLinks * webLinkGrains);
+                }
+                if (playActive) {
+                  pass.setPipeline(groups.play);
+                  pass.setBindGroup(1, groups.playRender);
+                  pass.draw(6, playSlots * 16);
+                }
+                if (restActive) {
+                  pass.setPipeline(groups.rest);
+                  pass.draw(6, restGrains);
+                  pass.setPipeline(groups.code);
+                  pass.draw(6, codeGlyphs * 15);
+                }
+                if (filmActive) {
+                  pass.setPipeline(groups.film);
+                  pass.draw(6, filmGrains);
+                }
+              }
+              // The last line's grains and the signature's afterglow outlast the artwork.
+              if (lineActive) {
+                pass.setPipeline(groups.lines);
+                pass.setBindGroup(1, groups.lineRender);
+                pass.draw(6, storyLineCount * lineSlots * lineCopies);
+              }
+              // The signature's afterglow outlasts the artwork, so it lingers under the words.
+              if (wordActive) {
+                pass.setPipeline(groups.word);
+                pass.setBindGroup(1, groups.wordRender);
+                pass.draw(6, wordTargets * wordCopies);
+              }
+              return;
+            }
+            if (holdingOpening() || approaching) return;
+
+            // Reflections already apply the disc's occlusion in world space.
+            pass.setPipeline(groups.reflections);
+            pass.draw(vertices, Math.floor(count / 4), 0, firstInstance / 4);
+
+            const flowCount = count - iconCount;
+            if (iconCount) {
+              pass.setPipeline(groups.iconDepth);
+              pass.draw(vertices, iconCount, 0, firstInstance + flowCount);
+              if (silhouetteLength) pass.setVertexBuffer(0, silhouetteBuffer);
+              const transitioning = expansion.some((value) => value > 0.025);
+              const perIcon = orbitMetadata[1];
+              if (transitioning) {
+                // Selected icons can borrow detail grains from all four seed ranges.
+                pass.setPipeline(groups.icons);
+                pass.draw(vertices, iconCount, 0, firstInstance + flowCount);
+              }
+              for (const index of iconOrder) {
+                if (!transitioning) {
+                  pass.setPipeline(groups.icons);
+                  pass.draw(vertices, perIcon, 0, firstInstance + flowCount + index * perIcon);
+                }
+                pass.setPipeline(groups.labels);
+                pass.draw(6, 1, 0, index);
+                const [start, length] = silhouetteRanges[index];
+                if (length) {
+                  pass.setPipeline(groups.iconOcclusion);
+                  pass.draw(length, 1, start);
+                }
+              }
+              pass.setPipeline(groups.carriers);
+              pass.draw(vertices, iconCount, 0, firstInstance + flowCount);
+            }
+            pass.setPipeline(iconCount ? groups.flow : groups.icons);
+            pass.draw(vertices, flowCount, 0, firstInstance);
+            if (deck[0] > 0) {
+              pass.setPipeline(groups.projectLinks);
+              pass.draw(6, Math.max(0, 3 * deck[3] - 1) * 2400);
+            }
+          },
+        },
+      });
+      compiled = instance.exports;
+      const count = compiled.particle_count(showCategories);
+      const payloadCount = compiled.particle_data_count(showCategories);
+      const seeds = new Float32Array(compiled.memory.buffer, compiled.particles(showCategories), payloadCount * 4);
+      orbitMetadata[0] = count;
+      orbitMetadata[1] = (payloadCount - count) / (3 * categoryCount);
+      seedRanges[0] = compiled.particle_count(0);
+      iconCount = count - seedRanges[0];
+      const particleBuffer = device.createBuffer({
+        size: seeds.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(particleBuffer, 0, seeds);
+      for (let offset = 0; offset < seeds.length; offset += 4) {
+        const category = Math.floor(seeds[offset + 3]) - 4;
+        if (category >= 0) sculpturePoints[category].push(seeds[offset], seeds[offset + 1], seeds[offset + 2]);
+      }
+
+      if (showCategories) {
+        globeOutline = sampleOutline(sculpturePoints[1], orbitMetadata[1]);
+      }
+
+      let silhouetteTriangles = globeTriangleLimit;
+      if (showCategories) {
+        for (const [index, name] of [
+          [musicIndex, 'music'], [gamesIndex, 'games'], [appsIndex, 'apps'], [videoIndex, 'video'],
+        ]) {
+          const triangleCount = compiled[name + '_triangle_count']();
+          meshes[index] = {
+            positions: new Float32Array(compiled.memory.buffer,
+              compiled[name + '_positions'](), compiled[name + '_vertex_count']() * 3),
+            indices: new Uint32Array(compiled.memory.buffer, compiled[name + '_indices'](), triangleCount * 3),
+          };
+          silhouetteTriangles += triangleCount;
+        }
+      }
+      silhouetteVertices = new Float32Array(silhouetteTriangles * 3 * silhouetteStride);
+      silhouetteBuffer = device.createBuffer({
+        size: silhouetteVertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      });
+
+      const shader = device.createShaderModule({ code: program.shader });
+      const compilation = await shader.getCompilationInfo();
+      const errors = compilation.messages.filter((item) => item.type === 'error');
+      if (errors.length) throw new Error(errors.map((error) => error.message).join('\n'));
+
+      const atlas = document.createElement('canvas');
+      atlas.width = 256;
+      atlas.height = 64 * categoryCount;
+      const labelContext = atlas.getContext('2d');
+      labelContext.font = '450 30px system-ui, sans-serif';
+      labelContext.fillStyle = '#fff';
+      labelContext.textAlign = 'center';
+      labelContext.textBaseline = 'middle';
+      links.forEach((link, index) => labelContext.fillText(link.textContent.trim(), 128, index * 64 + 32));
+      const labelTexture = device.createTexture({
+        size: [atlas.width, atlas.height],
+        format: 'rgba8unorm',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+      device.queue.copyExternalImageToTexture({ source: atlas }, { texture: labelTexture }, [atlas.width, atlas.height]);
+      const labelSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+      const projectImage = new Image();
+      projectImage.src = globalThis.resonanceProjectArt;
+      await projectImage.decode();
+      const projectAtlas = device.createTexture({
+        size: [projectImage.width, projectImage.height], format: 'rgba8unorm',
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+      device.queue.copyExternalImageToTexture({ source: projectImage }, { texture: projectAtlas },
+        [projectImage.width, projectImage.height]);
+
+      const layout = device.createBindGroupLayout({
+        entries: [
+          { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+          { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+          { binding: 2, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+          { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+          { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+          { binding: 5, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+          { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+        ],
+      });
+      const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] });
+      const additive = { operation: 'add', srcFactor: 'one', dstFactor: 'one' };
+      const over = { operation: 'add', srcFactor: 'one', dstFactor: 'one-minus-src-alpha' };
+      const additiveTarget = { format, blend: { color: additive, alpha: additive } };
+      const overTarget = { format, blend: { color: over, alpha: over } };
+      const pipeline = (vertex, fragment, target, depthWriteEnabled = false, depthCompare = 'less-equal',
+        buffers = [], constants = {}) =>
+        device.createRenderPipelineAsync({
+          layout: pipelineLayout,
+          vertex: { module: shader, entryPoint: vertex, buffers, constants },
+          fragment: { module: shader, entryPoint: fragment, targets: [target] },
+          depthStencil: { format: 'depth32float', depthWriteEnabled, depthCompare },
+        });
+      const [scene, reflections, iconDepth, icons, labels, iconOcclusion, carriers, flow, projectLinks, mediaArt] = await Promise.all([
+        pipeline('sceneVertex', 'sceneFragment', { format }, true),
+        pipeline('reflectedParticleVertex', 'particleFragment', additiveTarget, false, 'always'),
+        pipeline('iconDepthVertex', 'particleDepth', { format, writeMask: 0 }, true),
+        pipeline('particleVertex', showCategories ? 'iconColorFragment' : 'particleFragment', additiveTarget),
+        pipeline('labelVertex', 'labelFragment', overTarget, true),
+        pipeline('iconOcclusionVertex', 'iconOcclusionFragment', { format, writeMask: 0 }, true, 'less-equal',
+          [{ arrayStride: silhouetteStride * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }]),
+        pipeline('carrierVertex', 'particleFragment', additiveTarget),
+        pipeline('particleVertex', 'flowFragment', overTarget),
+        pipeline('projectConnectionVertex', 'particleFragment', additiveTarget),
+        pipeline('mediaArtVertex', 'particleFragment', additiveTarget, false, 'always', [],
+          { ringLeadSeconds, ringPassSeconds, grainsPerRing, ringCount }),
+      ]);
+      const sandState = device.createBuffer({ size: sandGrains * 16, usage: GPUBufferUsage.STORAGE });
+      const sandParams = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const sandRenderLayout = device.createBindGroupLayout({
+        entries: [{ binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }],
+      });
+      const web = buildWeb();
+      const webBuffer = device.createBuffer({ size: web.data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(webBuffer, 0, web.data);
+      const webLayout = device.createBindGroupLayout({
+        entries: [{ binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }],
+      });
+      const playBuffer = device.createBuffer({ size: playCells.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const playLayout = device.createBindGroupLayout({
+        entries: [{ binding: 4, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }],
+      });
+      const lineBuffer = device.createBuffer({ size: linePoints.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const lineLayout = device.createBindGroupLayout({
+        entries: [{ binding: 6, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }],
+      });
+      const wordBuffer = device.createBuffer({ size: wordPoints.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const wordLayout = device.createBindGroupLayout({
+        entries: [{ binding: 5, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }],
+      });
+      // Every opening chapter draws additive grains over the scene, untouched by depth.
+      const grainPipeline = (entryPoint, constants, ...layouts) => device.createRenderPipelineAsync({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [layout, ...layouts] }),
+        vertex: { module: shader, entryPoint, constants },
+        fragment: { module: shader, entryPoint: 'particleFragment', targets: [additiveTarget] },
+        depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
+      });
+      const [sandStep, sand, webPipeline, playPipeline, restPipeline, codePipeline, starPipeline, filmPipeline, wordPipeline, linePipeline] = await Promise.all([
+        device.createComputePipelineAsync({
+          layout: 'auto', compute: { module: shader, entryPoint: 'sandStep' },
+        }),
+        grainPipeline('sandVertex', { ringLeadSeconds, ringPassSeconds, ringCount }, sandRenderLayout),
+        grainPipeline('webVertex', { ringLeadSeconds, ringPassSeconds, ringCount, webNodes, webLinkGrains }, webLayout),
+        grainPipeline('playVertex', { ringLeadSeconds, ringPassSeconds, ringCount }, playLayout),
+        grainPipeline('restVertex', { ringLeadSeconds, ringPassSeconds, ringCount }),
+        grainPipeline('codeVertex', { ringLeadSeconds, ringPassSeconds }),
+        grainPipeline('starVertex', { ringLeadSeconds, ringPassSeconds, ringCount }),
+        grainPipeline('filmVertex', { ringLeadSeconds, ringPassSeconds, ringCount }),
+        grainPipeline('wordVertex', { ringLeadSeconds, ringPassSeconds, ringCount, wordCopies }, wordLayout),
+        grainPipeline('lineVertex', { ringLeadSeconds, ringPassSeconds, ringCount, lineCopies }, lineLayout),
+      ]);
+      groups = {
+        scene, reflections, iconDepth, icons, labels, iconOcclusion, carriers, flow, projectLinks, mediaArt,
+        sandStep, sand, sandParams, web: webPipeline, webLinks: web.links, play: playPipeline, playBuffer, rest: restPipeline, code: codePipeline, stars: starPipeline, film: filmPipeline, word: wordPipeline, wordBuffer, lines: linePipeline, lineBuffer,
+        lineRender: device.createBindGroup({ layout: lineLayout, entries: [{ binding: 6, resource: { buffer: lineBuffer } }] }),
+        wordRender: device.createBindGroup({ layout: wordLayout, entries: [{ binding: 5, resource: { buffer: wordBuffer } }] }),
+        playRender: device.createBindGroup({ layout: playLayout, entries: [{ binding: 4, resource: { buffer: playBuffer } }] }),
+        webRender: device.createBindGroup({ layout: webLayout, entries: [{ binding: 3, resource: { buffer: webBuffer } }] }),
+        sandCompute: device.createBindGroup({
+          layout: sandStep.getBindGroupLayout(1),
+          entries: [
+            { binding: 0, resource: { buffer: sandState } },
+            { binding: 1, resource: { buffer: sandParams } },
+          ],
+        }),
+        sandRender: device.createBindGroup({
+          layout: sandRenderLayout, entries: [{ binding: 2, resource: { buffer: sandState } }],
+        }),
+        bindGroup: device.createBindGroup({
+          layout,
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuffer } },
+            { binding: 1, resource: { buffer: particleBuffer } },
+            { binding: 2, resource: { buffer: orbitBuffer } },
+            { binding: 3, resource: labelTexture.createView() },
+            { binding: 4, resource: labelSampler },
+            { binding: 5, resource: { buffer: surfaceBuffer } },
+            { binding: 6, resource: projectAtlas.createView() },
+          ],
+        }),
+      };
+      context.configure({ device, format, alphaMode: 'premultiplied' });
+    } catch (error) {
+      useFallback();
+      device.destroy();
+      throw error;
+    }
+
+    device.lost.then(useFallback);
+    device.addEventListener('uncapturederror', (event) => {
+      console.warn('SEM GPU renderer:', event.error.message);
+      useFallback();
+    });
+
+    function schedule() {
+      if (!scheduled && !exited && visible && !document.hidden && !entrance.hidden) {
+        scheduled = requestAnimationFrame(draw);
+      }
+    }
+
+    function draw(now) {
+      scheduled = 0;
+      if (exited || !visible || document.hidden || entrance.hidden) {
+        lastTimestamp = undefined;
+        return;
+      }
+
+      const reduced = motion.matches;
+      const waitingForEntry = holdingOpening();
+      if (lastTimestamp === undefined || reduced) resetSurface();
+      const frameTime = lastTimestamp === undefined ? 0 : now - lastTimestamp;
+      if (!reduced && (waitingForEntry || elapsed >= introDuration) && frameTime > 0 && frameTime < 30) {
+        schedule();
+        return;
+      }
+      lastTimestamp = now;
+      const delta = Math.min(frameTime / 1000, 0.10);
+      if (reduced || location.hash) approaching = false;
+      const approachStep = approaching ? Math.min(delta, approachDuration - approachTime) : 0;
+      approachTime += approachStep;
+      if (approachTime >= approachDuration) approaching = false;
+      const introDelta = delta - approachStep;
+      particleDelta = delta;
+      releaseEase = reduced ? 1 : 1 - Math.exp(-delta / 0.18);
+      if (!waitingForEntry) {
+        if (reduced) {
+          elapsed = Math.max(elapsed, introDuration);
+        } else {
+          const introStep = Math.min(introDelta, Math.max(0, introDuration - elapsed) / introSpeed);
+          elapsed += introDelta - introStep * (1 - introSpeed);
+        }
+      }
+      const time = elapsed;
+      const orbitTime = Math.max(captionTime, time);
+      if (!reduced) {
+        const openingSpin = approachStep + Math.max(0, Math.min(captionTime, time) - Math.min(captionTime, lastDiscTime));
+        discSpin = (discSpin + openingSpin * 0.12) % (2 * Math.PI);
+        if (!drag?.active && selection === -1 && deckPose[0] <= 0) {
+          turnHome(Math.max(0, orbitTime - lastOrbitTime) * 0.035);
+        }
+      }
+      lastDiscTime = time;
+      lastOrbitTime = orbitTime;
+      if (time >= introDuration && !stage.hasAttribute('data-intro-complete')) {
+        if (document.activeElement === introSkip) entrance.focus({ preventScroll: true });
+        stage.setAttribute('data-intro-complete', '');
+      }
+      if (time >= captionTime && !stage.hasAttribute('data-captions')) {
+        stage.setAttribute('data-captions', '');
+      }
+      if (!waitingForEntry && !approaching && elapsed < introDuration) {
+        slowFrames = frameTime > 23 ? slowFrames + 1 : 0;
+        if (slowFrames === 8) openingScale = 0.72;
+      }
+
+      const maxPixels = 8300000;
+      const width = Math.max(1, canvas.clientWidth);
+      const height = Math.max(1, canvas.clientHeight);
+      const entering = stage.dataset.entry === 'entering';
+      const showingArt = !reduced && (approaching || entering);
+      if (!reduced && waitingForEntry) entryRingTime += delta;
+      if (entering) entryFadeTime += delta;
+      const discReveal = showingArt ? ease(0, 0.72, entryFadeTime + approachTime) : 1;
+      entryRing.set([entryRingTime, Math.min(1, (entryRingTime + approachTime) / 1.6), discReveal, 0]);
+      media.set([approachTime, showingArt ? 1 - ease(artDuration, artDuration + artBackgroundFade, approachTime) : 0, width, height]);
+      stage.toggleAttribute('data-media-art', media[1] > 0);
+      globalThis.portfolioStory?.show(story, approaching ? globalThis.portfolioStory.beat(approachTime, storyTiming) : '');
+      if (width !== viewWidth || height !== viewHeight) {
+        viewWidth = width;
+        viewHeight = height;
+      }
+      const scale = time < introDuration ? openingScale : 1;
+      const limit = device.limits.maxTextureDimension2D;
+      const ratio = scale * Math.min(devicePixelRatio || 1, 2,
+        Math.sqrt(maxPixels / (width * height)), limit / width, limit / height);
+      const w = Math.max(1, Math.round(width * ratio));
+      const h = Math.max(1, Math.round(height * ratio));
+      // Fit the reference framing inside the full viewport and render the
+      // extra world around it. CSS never crops or surrounds the canvas.
+      const referenceAspect = desktop.matches ? 16 / 9 : 1.48;
+      projection[0] = Math.min(1, w / h / referenceAspect);
+      projection[1] = desktop.matches ? projection[0] : 1;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+
+      if (drag?.mode !== 'deck' || !drag.active) {
+        if (reduced || Math.abs(deckTarget - deckAngle) < 0.001) deckAngle = deckTarget;
+        else deckAngle += (deckTarget - deckAngle) * (1 - Math.exp(-delta * 13));
+      }
+      for (let index = 0; index < expansion.length; index++) {
+        const chosen = selection === index;
+        if (reduced) expansion[index] = Number(chosen);
+        else if (chosen) expansion[index] = Math.min(1, expansion[index] + delta / 1.30);
+        else expansion[index] = Math.max(0, expansion[index] - delta / 0.92);
+      }
+
+      try {
+        if (!depthTexture || depthTexture.width !== w || depthTexture.height !== h) {
+          depthTexture?.destroy();
+          depthTexture = device.createTexture({
+            size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT,
+          });
+          depthView = depthTexture.createView();
+        }
+        const encoder = device.createCommandEncoder();
+        const openingSeconds = approachTime - ringLeadSeconds;
+        const sandTime = openingSeconds * designPassSeconds / ringPassSeconds;
+        const designDelta = delta * designPassSeconds / ringPassSeconds;
+        const sandWasActive = sandActive;
+        // The sand lives outside the second ring and leaves the frame with it, two passes after the first ring framed.
+        sandActive = approaching && !reduced && sandTime > -0.35 && sandTime < 2 * designPassSeconds + 0.3;
+        // The network opens with the second chapter and leaves with the third ring.
+        webActive = approaching && !reduced && sandTime > 3.4 && sandTime < 3 * designPassSeconds + 0.3;
+        // The pixel balls open with the third chapter and leave with the fourth ring.
+        playActive = approaching && !reduced && sandTime > 7.6 && sandTime < 4 * designPassSeconds + 0.3;
+        // The dust rests on the disc through the fourth chapter and is gone before the fifth.
+        restActive = approaching && !reduced && sandTime > 11.6 && sandTime < 16.9;
+        starActive = approaching && !reduced;
+        // The film runs through the fifth chapter and is gone as the signature arrives.
+        filmActive = approaching && !reduced && sandTime > 15.8 && sandTime < 20.1;
+        // The film's light gathers into the signature and lingers under it.
+        wordActive = approaching && !reduced && sandTime > 20.0 && sandTime < 22.6;
+        if (wordActive && sampleWord()) device.queue.writeBuffer(groups.wordBuffer, 0, wordPoints);
+        if (!wordActive) wordKey = '';
+        // Each line's grains come in with its ring; the last ones leave just after the artwork.
+        lineActive = approaching && !reduced && openingSeconds > -0.2 && openingSeconds < ringCount * ringPassSeconds + 0.6;
+        if (lineActive) {
+          const sampled = sampleLines();
+          frameLines();
+          if (sampled) device.queue.writeBuffer(groups.lineBuffer, 0, linePoints);
+          else device.queue.writeBuffer(groups.lineBuffer, 0, linePoints, 0, storyLineCount * 4);
+        } else {
+          lineKey = '';
+        }
+        if (playActive) {
+          stepPlay(sandTime, Math.min(designDelta, 1 / 30));
+          device.queue.writeBuffer(groups.playBuffer, 0, playCells);
+        } else {
+          playState = null;
+        }
+        if (sandActive) {
+          // Pour fresh sand until just before the tone starts, then let it move.
+          sandClock.set([sandTime, Math.min(designDelta, 1 / 30), Number(!sandWasActive || sandTime < -0.2), sandClock[3] + 1]);
+          device.queue.writeBuffer(groups.sandParams, 0, sandClock);
+          const sandPass = encoder.beginComputePass();
+          sandPass.setPipeline(groups.sandStep);
+          sandPass.setBindGroup(1, groups.sandCompute);
+          sandPass.dispatchWorkgroups(Math.ceil(sandGrains / 64));
+          sandPass.end();
+        }
+        pass = encoder.beginRenderPass({
+          depthStencilAttachment: {
+            view: depthView, depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'discard',
+          },
+          colorAttachments: [{
+            view: context.getCurrentTexture().createView(),
+            loadOp: 'clear', clearValue: { r: 0, g: 0, b: 0, a: stage.dataset.entry === 'waiting' ? 0 : 1 }, storeOp: 'store',
+          }],
+        });
+        compiled.render_frame(time, w, h, 0, selection + 1, 0, 0, showCategories);
+        pass.end();
+        pass = null;
+        device.queue.submit([encoder.finish()]);
+        if (stage.dataset.renderer !== 'webgpu') stage.dataset.renderer = 'webgpu';
+      } catch (error) {
+        useFallback();
+        console.warn('SEM GPU renderer:', error.message);
+        return;
+      }
+      if (requestedProjectStep !== undefined && deckAngle === deckTarget
+          && stage.hasAttribute('data-deck-ready') && !detailDialog?.open) {
+        const index = projectAt(requestedProjectStep);
+        requestedProjectStep = undefined;
+        stage.dispatchEvent(new CustomEvent('entrance:project-activate', { detail: { index } }));
+      }
+      if (!reduced) {
+        schedule();
+      } else {
+        lastTimestamp = undefined;
+      }
+    }
+
+    function setSelection(index) {
+      if (index !== -1 && index !== selection) {
+        pickedYaw[index] = orbit[index * 4 + 2];
+        pickedScale[index] = iconDepth[index] > 0 ? 1.15 * centerDepth / iconDepth[index] : 1.15;
+        fits[index].width = 0;
+      }
+      if (selection !== index) {
+        requestedProjectStep = undefined;
+        resetSurface();
+        lastHoveredCard = undefined;
+        flowRelease = undefined;
+        if (drag) {
+          const pointerId = drag.id;
+          drag = undefined;
+          stage.removeAttribute('data-orbit-dragging');
+          if (stage.hasPointerCapture(pointerId)) stage.releasePointerCapture(pointerId);
+        }
+        if (index !== -1) setDeckItems();
+      }
+      selection = index;
+      links.forEach((link, position) => {
+        link.inert = selection !== -1 && position !== selection;
+      });
+      schedule();
+    }
+
+    stage.addEventListener('entrance:selection', (event) => {
+      if (!exited) setSelection(event.detail);
+    });
+    const initiallySelected = links.findIndex((link) => link.hasAttribute('aria-current'));
+    if (initiallySelected !== -1) setSelection(initiallySelected);
+    stage.addEventListener('pointermove', (event) => {
+      if (event.pointerType !== 'mouse') return;
+      const bounds = stage.getBoundingClientRect();
+      deckPointer = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+      schedule();
+    });
+    stage.addEventListener('pointerleave', () => {
+      deckPointer = undefined;
+      schedule();
+    });
+    window.addEventListener('blur', () => {
+      deckPointer = undefined;
+      schedule();
+    });
+    stage.addEventListener('pointerdown', (event) => {
+      if (event.pointerType !== 'mouse') deckPointer = undefined;
+      if (!event.isPrimary || event.button !== 0) return;
+      suppressDragClick = false;
+      requestedProjectStep = undefined;
+      if (stage.dataset.renderer !== 'webgpu' || !stage.hasAttribute('data-captions')
+          || event.target.closest('.mark-link, .stage-project-close, .stage-deck-index, .music-deck-controls, .project-detail')) return;
+      const mode = selection === -1 ? 'orbit' : 'deck';
+      if (mode === 'deck' && (!stage.hasAttribute('data-deck-ready') || deckItems.length < 2)) return;
+      drag = {
+        id: event.pointerId, x: event.clientX, y: event.clientY,
+        active: false, mode, sampledAt: event.timeStamp, velocity: 0,
+      };
+    });
+    window.addEventListener('pointermove', (event) => {
+      if (event.pointerId !== drag?.id) return;
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (!drag.active) {
+        if (drag.mode !== 'deck' && Math.abs(dy) >= 7 && Math.abs(dy) > Math.abs(dx)) {
+          drag = undefined;
+          return;
+        }
+        const travel = drag.mode === 'deck' ? Math.max(Math.abs(dx), Math.abs(dy)) : Math.abs(dx);
+        if (travel < 7) return;
+        drag.active = true;
+        drag.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+        suppressDragClick = true;
+        stage.setAttribute('data-orbit-dragging', '');
+        stage.setPointerCapture(event.pointerId);
+      }
+      if (drag.mode === 'deck') {
+        const turn = drag.axis === 'x' ? dx : dy;
+        const shift = turn * Math.PI / Math.max(240, viewHeight) * 1.12;
+        const interval = Math.max(12, event.timeStamp - drag.sampledAt);
+        const speed = shift / interval;
+        drag.velocity = interval > 90 ? speed : drag.velocity * 0.36 + speed * 0.64;
+        drag.sampledAt = event.timeStamp;
+        deckAngle += shift;
+        deckTarget = deckAngle;
+      } else {
+        turnHome(-dx * Math.PI / Math.max(240, viewWidth) * 1.6);
+      }
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      schedule();
+    });
+    function endDrag(event) {
+      if (event.pointerId !== drag?.id) return;
+      if (drag.mode === 'deck' && drag.active && deckItems.length) {
+        const pause = Math.max(0, event.timeStamp - drag.sampledAt);
+        const carry = event.type === 'pointerup' && pause < 90 && !motion.matches
+          ? drag.velocity * (90 - pause) : 0;
+        const limit = deckSpacing * (deckItems.length === 2 ? 0.36 : 1);
+        const coast = Math.max(-limit, Math.min(limit, carry));
+        deckTarget = -nearestDeckStep(deckAngle + coast) * deckSpacing;
+      }
+      drag = undefined;
+      stage.removeAttribute('data-orbit-dragging');
+      schedule();
+    }
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    stage.addEventListener('lostpointercapture', (event) => {
+      if (event.target === stage) endDrag(event);
+    });
+    stage.addEventListener('dragstart', (event) => {
+      if (event.target.closest('[data-stage-category], .stage-project-links li')) event.preventDefault();
+    });
+    stage.addEventListener('click', (event) => {
+      if (suppressDragClick && event.detail > 0) {
+        suppressDragClick = false;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (detailDialog?.open || !stage.hasAttribute('data-deck-ready') || event.detail === 0
+          || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const item = event.target.closest('.stage-project-links li');
+      if (!item && event.target.closest('a, button')) return;
+      const index = deckItems.indexOf(item);
+      const currentStep = nearestDeckStep();
+      if (index === projectAt(currentStep)) {
+        if (Math.abs(deckAngle + currentStep * deckSpacing) <= 0.06) return;
+        event.preventDefault();
+        requestedProjectStep = currentStep;
+        deckTarget = -currentStep * deckSpacing;
+        schedule();
+        return;
+      }
+      const bounds = stage.getBoundingClientRect();
+      const slot = visibleDeckSlots.find(({ offset, bounds: card }) => offset
+        && hitsDeckCard(card, event.clientX - bounds.left, event.clientY - bounds.top));
+      if (slot) {
+        event.preventDefault();
+        requestedProjectStep = currentStep + slot.offset;
+        deckTarget = -requestedProjectStep * deckSpacing;
+        schedule();
+      } else if (index >= 0) {
+        event.preventDefault();
+        turnToProject(index, true);
+      }
+    }, true);
+    stage.addEventListener('click', (event) => {
+      if (event.target.closest('a, .stage-project-links') || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+          || stage.dataset.renderer !== 'webgpu' || !stage.hasAttribute('data-captions')) return;
+      if (stage.hasAttribute('data-deck')) return;
+      const bounds = stage.getBoundingClientRect();
+      const x = event.clientX - bounds.left;
+      const y = event.clientY - bounds.top;
+      let nearest = -1;
+      let depth = Infinity;
+      links.forEach((link, index) => {
+        if (link.inert) return;
+        const offset = index * 4;
+        const dx = (x - hitFigures[offset]) / hitFigures[offset + 2];
+        const dy = (y - hitFigures[offset + 1]) / hitFigures[offset + 3];
+        if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && figureDepth[index] < depth) {
+          nearest = index;
+          depth = figureDepth[index];
+        }
+      });
+      if (nearest !== -1) links[nearest].click();
+      else if (selection !== -1) stage.dispatchEvent(new Event('entrance:dismiss'));
+    });
+    function stepDeck(direction, focusProject = false) {
+      requestedProjectStep = undefined;
+      const step = nearestDeckStep(deckTarget) + direction;
+      deckTarget = -step * deckSpacing;
+      if (focusProject) deckItems[projectAt(step)].firstElementChild?.focus({ preventScroll: true });
+      schedule();
+    }
+
+    stage.addEventListener('entrance:project-jump', ({ detail: index }) => {
+      if (!stage.hasAttribute('data-deck-ready') || !deckItems[index]) return;
+      turnToProject(index);
+    });
+
+    stage.addEventListener('wheel', (event) => {
+      if (detailDialog?.open || !stage.hasAttribute('data-deck-ready') || deckItems.length < 2 || event.ctrlKey) return;
+      const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+      if (delta === 0) return;
+      event.preventDefault();
+      if (event.timeStamp - lastDeckWheel < 240) return;
+      lastDeckWheel = event.timeStamp;
+      stepDeck(Math.sign(delta));
+    }, { passive: false });
+    document.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || detailDialog?.open || entrance.hidden || selection === -1 || !stage.hasAttribute('data-deck-ready') || deckItems.length < 2) return;
+      const direction = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+      if (!direction) return;
+      event.preventDefault();
+      stepDeck(direction, true);
+    });
+    nav?.addEventListener('focusin', () => {
+      approaching = false;
+      if (elapsed < captionTime) {
+        elapsed = introDuration;
+        lastTimestamp = undefined;
+      }
+      schedule();
+    });
+    function startEnteredScene() {
+      lastTimestamp = undefined;
+      approaching = stage.dataset.entry === 'entered' && !motion.matches;
+      if (stage.dataset.entry === 'skipped') {
+        elapsed = introDuration;
+      }
+      schedule();
+    }
+    stage.addEventListener('entrance:enter', startEnteredScene);
+    stage.addEventListener('entrance:leaving', schedule);
+
+    new ResizeObserver(schedule).observe(stage);
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      if (!visible) lastTimestamp = undefined;
+      schedule();
+    }).observe(stage);
+    new MutationObserver(schedule).observe(entrance, { attributes: true, attributeFilter: ['hidden'] });
+    window.addEventListener('hashchange', () => {
+      if (location.hash) approaching = false;
+    });
+    motion.addEventListener('change', () => { lastTimestamp = undefined; schedule(); });
+    desktop.addEventListener('change', schedule);
+    document.addEventListener('visibilitychange', () => { lastTimestamp = undefined; schedule(); });
+    // A slow device can finish preparing the pipeline after Enter was pressed.
+    startEnteredScene();
+  }
+
+  function initialize() {
+    start().catch((error) => {
+      stage.dataset.renderer = 'fallback';
+      console.warn('SEM GPU renderer:', error.message);
+    });
+  }
+
+  new MutationObserver(initialize).observe(entrance, { attributes: true, attributeFilter: ['hidden'] });
+  initialize();
+})();
