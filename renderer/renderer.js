@@ -66,7 +66,10 @@
       // width alone, so it takes more of it (and a wider canvas, data-wide in styles.css).
       const across = index === musicIndex ? 0.92 : 0.8;
       const scale = Math.min((width * across - 24) / (right - left), (height * 0.8 - 18) / (bottom - top));
-      return { grains, yaw, globe: index === 1, scale, centerX: (right + left) / 2, centerY: (bottom + top) / 2 };
+      // Half the guitar's grains are bright (pickguard and pickups) and it is drawn larger, so it is
+      // dimmed to sit level with the app icon.
+      const gain = index === musicIndex ? 0.6 : 1;
+      return { grains, yaw, globe: index === 1, scale, gain, centerX: (right + left) / 2, centerY: (bottom + top) / 2 };
     }
 
     function dot(pixel, opacity) {
@@ -106,7 +109,7 @@
       const clock = time * 0.24;
       const cosine = Math.cos(yaw), sine = Math.sin(yaw);
       const pitchCos = Math.cos(0.15), pitchSin = Math.sin(0.15);
-      const { grains, scale, centerX, centerY, globe } = icon;
+      const { grains, scale, centerX, centerY, globe, gain } = icon;
       for (let i = 0; i < grainsPerIcon; i++) {
         const o = i * 5;
         const phase = grains[o + 4];
@@ -125,11 +128,20 @@
         const facing = globe ? Math.max(0, Math.min(1, (depth + 0.025) * 9)) : 1;
         // About 40% brighter than before, so the chosen icon reads first.
         const light = (0.56 + 1.48 * grain + 0.19 * shimmer) * 1.7;
-        const level = (44 + 203 * grains[o + 3]) * facing * light;
+        const tone = grains[o + 3];
+        // The globe's land (its bright map values) is lifted so the continents stand out.
+        const land = globe ? Math.min(1, Math.max(0, (tone - 0.45) / 0.4)) : 0;
+        const level = (44 + 203 * tone) * facing * light * gain * (1 + 0.8 * land * land * (3 - 2 * land));
         const pixel = Math.round(py) * width + Math.round(px);
         dot(pixel, level);
         dot(pixel + 1, level * 0.7);
         dot(pixel + width, level * 0.7);
+        if (land > 0) {
+          // Land grains are already at full light, so they read brighter by covering more.
+          dot(pixel - 1, level * 0.7 * land);
+          dot(pixel - width, level * 0.7 * land);
+          dot(pixel + width + 1, level * 0.5 * land);
+        }
       }
       develop();
     }
@@ -626,8 +638,11 @@
     let approaching = stage.dataset.entry === 'entered' && !location.hash;
     let lastTimestamp;
     let lastOrbitTime = captionTime;
-    let orbitAngle = Math.PI;
+    // The menu opens with Websites (index 1) nearest the camera, at phase π/2 (+Z, see placeCategories).
+    let orbitAngle = Math.PI / 2 - 2 * Math.PI / categoryCount;
     let drag;
+    // Radians per second the home disc keeps turning after a flick, slowed by friction.
+    let orbitSpin = 0;
     let suppressDragClick = false;
     let openingScale = 1;
     let slowFrames = 0;
@@ -1776,6 +1791,14 @@
         discSpin = (discSpin + openingSpin * 0.12) % (2 * Math.PI);
         if (!drag?.active && selection === -1 && deckPose[0] <= 0) {
           turnHome(Math.max(0, orbitTime - lastOrbitTime) * 0.035);
+          if (orbitSpin) {
+            // A flicked disc coasts on and slows, like a turntable let go.
+            turnHome(orbitSpin * delta);
+            orbitSpin *= Math.exp(-delta * 3);
+            if (Math.abs(orbitSpin) < 0.03) orbitSpin = 0;
+          }
+        } else if (selection !== -1) {
+          orbitSpin = 0;
         }
       }
       lastDiscTime = time;
@@ -1985,6 +2008,8 @@
         id: event.pointerId, x: event.clientX, y: event.clientY,
         active: false, mode, sampledAt: event.timeStamp, velocity: 0,
       };
+      // Touching the disc catches it.
+      if (mode === 'orbit') orbitSpin = 0;
     });
     window.addEventListener('pointermove', (event) => {
       if (event.pointerId !== drag?.id) return;
@@ -2013,7 +2038,12 @@
         deckAngle += shift;
         deckTarget = deckAngle;
       } else {
-        turnHome(-dx * Math.PI / Math.max(240, viewWidth) * 1.6);
+        const shift = -dx * Math.PI / Math.max(240, viewWidth) * 1.6;
+        const interval = Math.max(12, event.timeStamp - drag.sampledAt);
+        const speed = shift / interval;
+        drag.velocity = interval > 90 ? speed : drag.velocity * 0.36 + speed * 0.64;
+        drag.sampledAt = event.timeStamp;
+        turnHome(shift);
       }
       drag.x = event.clientX;
       drag.y = event.clientY;
@@ -2028,6 +2058,12 @@
         const limit = deckSpacing * (deckItems.length === 2 ? 0.36 : 1);
         const coast = Math.max(-limit, Math.min(limit, carry));
         deckTarget = -nearestDeckStep(deckAngle + coast) * deckSpacing;
+      }
+      if (drag.mode === 'orbit' && drag.active && event.type === 'pointerup' && !motion.matches) {
+        // Released while still moving: the disc carries that speed on (radians per second).
+        const pause = Math.max(0, event.timeStamp - drag.sampledAt);
+        const spin = pause < 90 ? drag.velocity * 1000 * (1 - pause / 90) : 0;
+        orbitSpin = Math.max(-5, Math.min(5, spin));
       }
       drag = undefined;
       stage.removeAttribute('data-orbit-dragging');

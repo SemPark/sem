@@ -10,16 +10,17 @@ const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-8
 test('the home orbit advances beyond a partial arc and the disc follows through a full turn', () => {
   const section = renderer.slice(renderer.indexOf('    let orbitAngle ='),
     renderer.indexOf('    function resetSurface()'));
-  const motion = runInNewContext(`let discSpin = 0; ${section}
+  const start = Math.PI / 2 - 2 * Math.PI / 5;
+  const motion = runInNewContext(`const categoryCount = 5; let discSpin = 0; ${section}
     ({ step: turnHome, pose: () => [orbitAngle, discSpin] });`);
   for (let i = 1; i <= 4; i++) {
     motion.step(Math.PI / 2);
     const [orbit, disc] = motion.pose();
-    close(orbit, (Math.PI + i * Math.PI / 2) % (2 * Math.PI));
+    close(orbit, (start + i * Math.PI / 2) % (2 * Math.PI));
     close(disc, (i * Math.PI / 2) % (2 * Math.PI));
   }
   motion.step(-1.9);
-  close(motion.pose()[0], Math.PI - 1.9);
+  close(motion.pose()[0], start - 1.9);
   close(motion.pose()[1], -1.9);
 });
 

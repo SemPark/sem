@@ -204,3 +204,32 @@ test('the phone guitar icon is drawn larger, across most of the width', () => {
   assert.match(renderer, /button\.toggleAttribute\('data-wide', index === musicIndex\);/);
   assert.match(styles, /\.stage-front-category\[data-wide\] \{ --front-category-width: min\(300px, 74vw\); \}/);
 });
+
+test('the phone guitar icon is dimmed to sit level with the others', () => {
+  const renderer = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(renderer, /const gain = index === musicIndex \? 0\.6 : 1;/);
+  assert.match(renderer, /\* facing \* light \* gain \*/);
+});
+
+test('the phone globe icon lifts its bright land', () => {
+  const renderer = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(renderer, /const land = globe \? Math\.min\(1, Math\.max\(0, \(tone - 0\.45\) \/ 0\.4\)\) : 0;/);
+  assert.match(renderer, /\* gain \* \(1 \+ 0\.8 \* land \* land \* \(3 - 2 \* land\)\);/);
+  assert.match(renderer, /dot\(pixel - width, level \* 0\.7 \* land\);/);
+});
+
+test('the home menu opens with Websites in front', () => {
+  const renderer = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(renderer, /let orbitAngle = Math\.PI \/ 2 - 2 \* Math\.PI \/ categoryCount;/);
+});
+
+test('a flicked home disc coasts on and slows to a stop', () => {
+  const renderer = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(renderer, /orbitSpin = Math\.max\(-5, Math\.min\(5, spin\)\);/);
+  assert.match(renderer, /turnHome\(orbitSpin \* delta\);\n\s+orbitSpin \*= Math\.exp\(-delta \* 3\);/);
+  assert.match(renderer, /if \(mode === 'orbit'\) orbitSpin = 0;/);
+  // Friction: the fastest flick (5 rad/s) coasts about 5 / 3 rad, some 1.3 icons, before it stops.
+  let spin = 5, turned = 0;
+  for (let i = 0; i < 600 && spin; i++) { turned += spin / 30; spin *= Math.exp(-3 / 30); if (Math.abs(spin) < 0.03) spin = 0; }
+  assert.ok(turned > 1.5 && turned < 1.75, String(turned));
+});
