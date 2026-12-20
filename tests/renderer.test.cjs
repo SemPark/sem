@@ -215,7 +215,7 @@ test('the phone globe icon lifts its bright land', () => {
   const renderer = readFileSync('renderer/renderer.js', 'utf8');
   assert.match(renderer, /const land = globe \? Math\.min\(1, Math\.max\(0, \(tone - 0\.45\) \/ 0\.4\)\) : 0;/);
   assert.match(renderer, /\* gain \* \(1 \+ 0\.8 \* land \* land \* \(3 - 2 \* land\)\);/);
-  assert.match(renderer, /dot\(pixel - width, level \* 0\.7 \* land\);/);
+  assert.match(renderer, /dot\(pixel - across, level \* 0\.7 \* land\);/);
 });
 
 test('the home menu opens with Websites in front', () => {
@@ -239,7 +239,6 @@ test('the big front icon gathers out of a swirl of grains once, inside its canva
   assert.match(source, /const arrival = \{ time: -Infinity, shown: false \};/);
   assert.match(source, /const first = !arrival\.shown && index !== undefined;\n      if \(first\) \{ arrival\.shown = true; arrival\.time = now; \}/);
   assert.match(source, /away = \(1 - progress\) \*\* 3;/);
-  assert.match(source, /level \*= Math\.min\(1, edge \/ 48\);/);
   assert.match(source, /if \(first && !motion\.matches\) \{\n        label\.animate/);
   assert.doesNotMatch(source, /scatterSeconds/);
 });
@@ -251,4 +250,13 @@ test('the globe opens on its land, not the Pacific, on the disc and as the big i
   assert.match(source, /-turn\(58, spun\)/);
   assert.match(source, /const globeTurn = motion\.matches \? 0 : 2 \* Math\.PI \* \(time - captionTime\) \/ 58;/);
   assert.match(source, /const yaw = index === 1 \? 0\.75 \+ 1\.4 - globeTurn/);
+});
+
+test('the first icon gathers on a surface twice as wide, fading in an oval, never a box', () => {
+  const source = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(source, /element\.width = width \* 2;\n        element\.height = height \* 2;/);
+  assert.match(source, /pointerEvents: 'none',/);
+  assert.match(source, /const oval = Math\.hypot\(drawX \/ across \* 2 - 1, drawY \/ down \* 2 - 1\);/);
+  assert.match(source, /wide\.element\.remove\(\);/);
+  assert.doesNotMatch(source, /edge \/ 48/);
 });

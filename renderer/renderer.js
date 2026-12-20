@@ -27,8 +27,17 @@
     let current;
     let pressed;
 
-    const image = context.createImageData(width, height);
-    const glow = new Float32Array(width * height);
+    // Grains are drawn into a surface: the icon's own canvas, or while the first icon gathers, a
+    // canvas twice as wide and tall laid over it, so the swirl has room and fades out in an oval
+    // instead of meeting the edge of a box.
+    const surface = (element, drawing) => ({
+      element, context: drawing, width: element.width, height: element.height,
+      image: drawing.createImageData(element.width, element.height),
+      glow: new Float32Array(element.width * element.height),
+    });
+    const own = surface(preview, context);
+    let wide;
+    let target = own;
     let frameRequest = 0;
     // Scrolling the disc sideways drags the icon behind it; when the scroll stops a spring
     // carries it past the middle and back, so it settles with a recoil.
@@ -78,13 +87,14 @@
     }
 
     function dot(pixel, opacity) {
-      if (pixel < 0 || pixel >= width * height) return;
+      if (pixel < 0 || pixel >= target.glow.length) return;
       // Grains add up where they overlap, like the additive grains on the disc.
-      glow[pixel] += opacity / 255;
+      target.glow[pixel] += opacity / 255;
     }
 
     // Gold where light is thin; where it piles up past full it whitens, as on the disc icons.
     function develop() {
+      const { glow, image, context } = target;
       const data = image.data;
       for (let pixel = 0; pixel < glow.length; pixel++) {
         const value = glow[pixel];
@@ -105,14 +115,41 @@
     function draw(time) {
       const icon = images[current];
       if (!icon) return;
-      glow.fill(0);
-      paint(icon, time, motion.matches ? Infinity : time - arrival.time);
+      const gathered = motion.matches ? Infinity : time - arrival.time;
+      const gathering = gathered < gatherSeconds + gatherSpread && preview.offsetWidth > 0;
+      if (gathering && !wide) {
+        const element = document.createElement('canvas');
+        element.width = width * 2;
+        element.height = height * 2;
+        element.setAttribute('aria-hidden', 'true');
+        Object.assign(element.style, {
+          position: 'absolute',
+          left: `${preview.offsetLeft + preview.offsetWidth / 2}px`,
+          top: `${preview.offsetTop + preview.offsetHeight / 2}px`,
+          width: `${preview.offsetWidth * 2}px`,
+          height: `${preview.offsetHeight * 2}px`,
+          margin: '0',
+          transform: 'translate(-50%, -50%)',
+          pointerEvents: 'none',
+        });
+        button.append(element);
+        preview.style.visibility = 'hidden';
+        wide = surface(element, element.getContext('2d'));
+      } else if (!gathering && wide) {
+        wide.element.remove();
+        wide = undefined;
+        preview.style.visibility = '';
+      }
+      target = wide ?? own;
+      target.glow.fill(0);
+      paint(icon, time, gathered);
       develop();
     }
 
     // gathered: seconds since the icon first appeared.
     function paint(icon, time, gathered) {
       const still = motion.matches;
+      const { width: across, height: down } = target;
       const turn = (period, seconds = time) => 2 * Math.PI * (seconds % period) / period;
       // The globe first faces its widest spread of land (measured from its map grains, yaw -0.35
       // shows the most), then turns from there, so it never opens on the Pacific.
@@ -138,8 +175,8 @@
         const x = localX * cosine - localZ * sine;
         const depth = localX * sine + localZ * cosine;
         const y = -(grains[o + 1] + fray * 0.68) * pitchCos + depth * pitchSin;
-        const px = width / 2 + (x - centerX) * scale + shift * (1 + 0.25 * y);
-        const py = height / 2 + (y - centerY) * scale;
+        const px = across / 2 + (x - centerX) * scale + shift * (1 + 0.25 * y);
+        const py = down / 2 + (y - centerY) * scale;
         const facing = globe ? Math.max(0, Math.min(1, (depth + 0.025) * 9)) : 1;
         // About 40% brighter than before, so the chosen icon reads first.
         const light = (0.56 + 1.48 * grain + 0.19 * shimmer) * 1.7;
@@ -148,31 +185,30 @@
         const land = globe ? Math.min(1, Math.max(0, (tone - 0.45) / 0.4)) : 0;
         let level = (44 + 203 * tone) * facing * light * gain * (1 + 0.8 * land * land * (3 - 2 * land));
         let drawX = px, drawY = py;
-        // Each grain is let go at its own moment, swirls in from a scattered ring and lights as it
-        // lands. The ring stays inside the canvas and grains dim toward its edges, so no square edge
-        // ever cuts the swirl.
+        // Each grain is let go at its own moment, swirls in from a wide scattered ring and lights as
+        // it lands. On the wide surface grains dim toward an oval, so no box edge ever shows.
         if (gathered < gatherSeconds + gatherSpread) {
           const progress = Math.min(1, Math.max(0, (gathered - gatherSpread * phase) / gatherSeconds));
           const away = (1 - progress) ** 3;
           level *= 1 - away * 0.75;
           const angle = phase * 44 + i * 0.37;
-          const reach = (0.1 + 0.17 * ((phase * 7.13) % 1)) * width * away;
+          const reach = (0.16 + 0.3 * ((phase * 7.13) % 1)) * width * away;
           const swirl = angle + away * 1.6;
           drawX += Math.cos(swirl) * reach;
           drawY += Math.sin(swirl) * reach * 0.55;
-          const edge = Math.min(drawX, width - 2 - drawX, drawY, height - 2 - drawY);
-          if (edge <= 0) continue;
-          level *= Math.min(1, edge / 48);
+          const oval = Math.hypot(drawX / across * 2 - 1, drawY / down * 2 - 1);
+          if (oval >= 1) continue;
+          level *= Math.min(1, (1 - oval) / 0.3);
         }
-        const pixel = Math.round(drawY) * width + Math.round(drawX);
+        const pixel = Math.round(drawY) * across + Math.round(drawX);
         dot(pixel, level);
         dot(pixel + 1, level * 0.7);
-        dot(pixel + width, level * 0.7);
+        dot(pixel + across, level * 0.7);
         if (land > 0) {
           // Land grains are already at full light, so they read brighter by covering more.
           dot(pixel - 1, level * 0.7 * land);
-          dot(pixel - width, level * 0.7 * land);
-          dot(pixel + width + 1, level * 0.5 * land);
+          dot(pixel - across, level * 0.7 * land);
+          dot(pixel + across + 1, level * 0.5 * land);
         }
       }
     }
