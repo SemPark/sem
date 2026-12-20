@@ -118,3 +118,82 @@ test('a line grows as it fades, the moment it clears', () => {
   const grow = Number(past.match(/transform: scale\(([\d.]+)\)/)?.[1]);
   assert.ok(grow >= 1.5, 'the leaving line grows clearly toward the viewer');
 });
+
+test('a Korean browser tells the opening story in Korean, and others keep English', () => {
+  const html = readFileSync('index.html', 'utf8');
+  const lines = [...html.matchAll(/class="stage-story-line" data-voice="\w+" data-ko="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(lines, ['마음을 울리는 소리,', '사람이 모이는 공간,', '함께 즐기는 놀이,', '꼭 필요한 도구,', '기억에 남을 장면까지']);
+  assert.match(html, /class="stage-story-reach" data-ko="함께 만듭니다">made to resonate</);
+  const { localize } = (() => { const g = {}; require('node:vm').runInNewContext(readFileSync('story.js', 'utf8'), { globalThis: g }); return g.portfolioStory; })();
+  const make = () => {
+    const elements = [{ dataset: { ko: '마음을 울리는 소리,' }, textContent: 'Start with a vibration.' }];
+    const story = { lang: '', textContent: '', querySelectorAll: () => elements };
+    return { story, elements, document: { querySelector: () => story } };
+  };
+  const korean = make();
+  localize(korean.document, 'ko-KR');
+  assert.equal(korean.story.lang, 'ko');
+  assert.equal(korean.elements[0].textContent, '마음을 울리는 소리,');
+  const english = make();
+  localize(english.document, 'en-US');
+  assert.equal(english.elements[0].textContent, 'Start with a vibration.');  // Back to English: each element returns to the text it was written with.
+  localize(korean.document, 'en');
+  assert.equal(korean.story.lang, 'en');
+  assert.equal(korean.elements[0].textContent, 'Start with a vibration.');
+});
+
+test('the globe in the top right corner switches the language and keeps the choice', () => {
+  const html = readFileSync('index.html', 'utf8');
+  assert.match(html, /<button class="stage-language" type="button" aria-label="인트로를 한국어로 보기"><svg[^>]*>.*<\/svg><span class="stage-language-code">EN<\/span><\/button>/);
+  // One Skip intro, outside the entry.
+  assert.equal(html.match(/class="stage-entry-skip/g).length, 1);
+  const story = readFileSync('story.js', 'utf8');
+  assert.match(story, /localize\(page, storedLanguage\(\) \?\? globalThis\.navigator\?\.language\)/);
+  assert.match(story, /localStorage\?\.setItem\(languageKey, next\)/);
+  assert.match(story, /code\.textContent = korean \? 'KR' : 'EN'/);
+  const styles = readFileSync('styles.css', 'utf8');
+  assert.match(styles, /\.stage-language \{\n  position: absolute;\n  inset: max\(12px, env\(safe-area-inset-top\)\) max\(12px, env\(safe-area-inset-right\)\) auto auto;/);
+  assert.match(styles, /\.stage-intro-skip \{\n  position: absolute;\n  inset: auto max\(12px, env\(safe-area-inset-right\)\) max\(12px, env\(safe-area-inset-bottom\)\) auto;/);
+  // Switching during the intro samples the lines again for the particles.
+  assert.match(readFileSync('renderer/renderer.js', 'utf8'), /const key = \[view\.width, view\.height, story\?\.lang\]\.join\(\);/);
+});
+
+test('Korean lines are set a fifth smaller, so they read the size of the English ones', () => {
+  const styles = readFileSync('styles.css', 'utf8');
+  assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-line \{ font-size: calc\(clamp\(28px, min\(3\.6vw, 5\.6vh\), 52px\) \* \.8\); \}/);
+  assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-reach \{ font-style: normal; font-weight: 400; \}/);
+});
+
+test('the Korean story keeps each ring\'s type: a serif, and dots for the game line', () => {
+  const styles = readFileSync('styles.css', 'utf8');
+  assert.match(styles, /family=Noto\+Serif\+KR:wght@200\.\.900/);
+  assert.match(styles, /font-family: 'SEM Play Dots';\n  src: url\('assets\/fonts\/sem-play-dots\.woff'\)/);
+  assert.doesNotMatch(styles, /galmuri/i);
+  const story = readFileSync('story.js', 'utf8');
+  assert.match(story, /document\.fonts\?\.load\('400 40px "Noto Serif KR"', text\)/);
+  assert.match(story, /document\.fonts\?\.load\("400 32px 'SEM Play Dots'", text\)/);
+  assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-line,\n\.stage-story:lang\(ko\) \.stage-story-reach \{ font-family: Newsreader, 'Noto Serif KR'/);
+  assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-line\[data-voice="play"\] \{\n  font-family: 'SEM Play Dots'/);
+});
+
+test('the cut-down game font holds every glyph of the Korean game line', () => {
+  const html = readFileSync('index.html', 'utf8');
+  const line = html.match(/data-voice="play" data-ko="([^"]+)"/)[1];
+  const font = readFileSync('assets/fonts/sem-play-dots.woff');
+  assert.equal(font.subarray(0, 4).toString('latin1'), 'wOFF');
+  assert.ok(font.length < 4096);
+  // The glyph list is checked when the font is cut (진행상황.md); here the line must still be the one it was cut for.
+  assert.equal(line, '함께 즐기는 놀이,');
+  assert.ok(readFileSync('assets/fonts/sem-play-dots-LICENSE.txt', 'utf8').startsWith('The MIT License'));
+});
+
+test('Korean lines move as far and last as long as the English ones, and Enter reads 들어가기', () => {
+  const styles = readFileSync('styles.css', 'utf8');
+  assert.doesNotMatch(styles, /calc\(var\(--i\) \* \d+ms(?! \* var\(--pace, 1\))/);
+  assert.match(styles, /translateY\(calc\(-\.07em \* var\(--fx, 1\)\)\)/);
+  assert.match(styles, /translateY\(calc\(-1\.1em \* var\(--fx, 1\)\)\)/);
+  assert.match(styles, /translate\(calc\(var\(--dx\) \* var\(--fx, 1\)\), calc\(var\(--dy\) \* var\(--fx, 1\)\)\)/);
+  assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-line \{ --fx: 1\.25; \}/);
+  assert.match(readFileSync('story.js', 'utf8'), /element\.style\.setProperty\('--pace', \(letters\(element\.dataset\.en\) \/ letters\(element\.dataset\.ko\)\)\.toFixed\(2\)\)/);
+  assert.match(readFileSync('index.html', 'utf8'), /<button class="stage-entry-enter" type="button" aria-live="polite" data-ko="들어가기">Enter<\/button>/);
+});

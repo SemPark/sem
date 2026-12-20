@@ -9,7 +9,7 @@ test('each story line speaks in the voice of its chapter', () => {
   const styles = readFileSync('styles.css', 'utf8');
   const story = readFileSync('story.js', 'utf8');
   const renderer = readFileSync('renderer/renderer.js', 'utf8');
-  const marked = [...page.matchAll(/<p class="stage-story-line" data-voice="(\w+)">/g)].map((match) => match[1]);
+  const marked = [...page.matchAll(/<p class="stage-story-line" data-voice="(\w+)"[^>]*>/g)].map((match) => match[1]);
   assert.deepEqual(marked, voices);
   // Letters are split at run time, so the page keeps plain sentences.
   assert.match(story, /function splitGlyphs\(/);

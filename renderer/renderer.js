@@ -33,6 +33,10 @@
     // Scrolling the disc sideways drags the icon behind it; when the scroll stops a spring
     // carries it past the middle and back, so it settles with a recoil.
     const sway = { push: 0, offset: 0, speed: 0, angle: undefined, time: 0 };
+    // The first icon to appear gathers out of a swirl of grains, once; later choices change at once.
+    const arrival = { time: -Infinity, shown: false };
+    const gatherSeconds = 0.9;
+    const gatherSpread = 0.4;
     const hash = (x, y) => {
       let a = (x * 0.1031) % 1, b = (y * 0.1031) % 1, c = a;
       const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
@@ -101,6 +105,12 @@
       const icon = images[current];
       if (!icon) return;
       glow.fill(0);
+      paint(icon, time, motion.matches ? Infinity : time - arrival.time);
+      develop();
+    }
+
+    // gathered: seconds since the icon first appeared.
+    function paint(icon, time, gathered) {
       const still = motion.matches;
       const turn = (period) => 2 * Math.PI * (time % period) / period;
       const yaw = icon.yaw + (still ? 0 : icon.globe ? -turn(58) : 18 * Math.PI / 180 * Math.sin(turn(14)))
@@ -131,8 +141,25 @@
         const tone = grains[o + 3];
         // The globe's land (its bright map values) is lifted so the continents stand out.
         const land = globe ? Math.min(1, Math.max(0, (tone - 0.45) / 0.4)) : 0;
-        const level = (44 + 203 * tone) * facing * light * gain * (1 + 0.8 * land * land * (3 - 2 * land));
-        const pixel = Math.round(py) * width + Math.round(px);
+        let level = (44 + 203 * tone) * facing * light * gain * (1 + 0.8 * land * land * (3 - 2 * land));
+        let drawX = px, drawY = py;
+        // Each grain is let go at its own moment, swirls in from a scattered ring and lights as it
+        // lands. The ring stays inside the canvas and grains dim toward its edges, so no square edge
+        // ever cuts the swirl.
+        if (gathered < gatherSeconds + gatherSpread) {
+          const progress = Math.min(1, Math.max(0, (gathered - gatherSpread * phase) / gatherSeconds));
+          const away = (1 - progress) ** 3;
+          level *= 1 - away * 0.75;
+          const angle = phase * 44 + i * 0.37;
+          const reach = (0.1 + 0.17 * ((phase * 7.13) % 1)) * width * away;
+          const swirl = angle + away * 1.6;
+          drawX += Math.cos(swirl) * reach;
+          drawY += Math.sin(swirl) * reach * 0.55;
+          const edge = Math.min(drawX, width - 2 - drawX, drawY, height - 2 - drawY);
+          if (edge <= 0) continue;
+          level *= Math.min(1, edge / 48);
+        }
+        const pixel = Math.round(drawY) * width + Math.round(drawX);
         dot(pixel, level);
         dot(pixel + 1, level * 0.7);
         dot(pixel + width, level * 0.7);
@@ -143,7 +170,6 @@
           dot(pixel + width + 1, level * 0.5 * land);
         }
       }
-      develop();
     }
 
     function settle(now) {
@@ -188,12 +214,21 @@
       sway.angle = angle;
       sway.time = now;
       if (current === index) return;
+      const first = !arrival.shown && index !== undefined;
+      if (first) { arrival.shown = true; arrival.time = now; }
       current = index;
       button.hidden = index === undefined;
       if (button.hidden) return;
       button.toggleAttribute('data-wide', index === musicIndex);
       images[index] ??= prepare(index);
       label.textContent = links[index].textContent.trim();
+      // The name surfaces out of a blur once the grains have mostly landed.
+      if (first && !motion.matches) {
+        label.animate([
+          { opacity: 0, filter: 'blur(6px)', transform: 'translateY(6px)' },
+          { opacity: 1, filter: 'blur(0)', transform: 'none' },
+        ], { duration: 600, delay: 260, easing: 'cubic-bezier(.2, .7, .2, 1)', fill: 'backwards' });
+      }
       draw(performance.now() / 1000);
       if (!frameRequest) frameRequest = requestAnimationFrame(animate);
     };
@@ -384,7 +419,7 @@
     function sampleLines() {
       const lines = [...(story?.querySelectorAll('.stage-story-line') ?? [])];
       const view = canvas.getBoundingClientRect();
-      const key = [view.width, view.height].join();
+      const key = [view.width, view.height, story?.lang].join();
       if (lines.length !== storyLineCount || key === lineKey || view.width < 1 || document.fonts.status !== 'loaded') return false;
       lineKey = key;
       linePoints.fill(0);

@@ -233,3 +233,13 @@ test('a flicked home disc coasts on and slows to a stop', () => {
   for (let i = 0; i < 600 && spin; i++) { turned += spin / 30; spin *= Math.exp(-3 / 30); if (Math.abs(spin) < 0.03) spin = 0; }
   assert.ok(turned > 1.5 && turned < 1.75, String(turned));
 });
+
+test('the big front icon gathers out of a swirl of grains once, inside its canvas', () => {
+  const source = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(source, /const arrival = \{ time: -Infinity, shown: false \};/);
+  assert.match(source, /const first = !arrival\.shown && index !== undefined;\n      if \(first\) \{ arrival\.shown = true; arrival\.time = now; \}/);
+  assert.match(source, /away = \(1 - progress\) \*\* 3;/);
+  assert.match(source, /level \*= Math\.min\(1, edge \/ 48\);/);
+  assert.match(source, /if \(first && !motion\.matches\) \{\n        label\.animate/);
+  assert.doesNotMatch(source, /scatterSeconds/);
+});

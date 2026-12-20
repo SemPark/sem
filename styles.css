@@ -1,5 +1,16 @@
 @import url("https://fonts.googleapis.com/css2?family=Geist:wght@350;450&family=Inter:wght@500;600&family=Pixelify+Sans:wght@400..700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&display=swap");
 @import url("https://api.fontshare.com/v2/css?f[]=satoshi@400,500&display=swap");
+/* Korean opening story: a variable serif beside Newsreader. */
+@import url("https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@200..900&display=swap");
+/* The Korean game line: the DOS-era Sam3KRFont by Damheo Lee (MIT, assets/fonts/sem-play-dots-LICENSE.txt),
+   cut down to the line's own glyphs (about 1 KB) and renamed as its reserved name asks. Changing
+   the line's Korean words means cutting the font again (진행상황.md). */
+@font-face {
+  font-family: 'SEM Play Dots';
+  src: url('assets/fonts/sem-play-dots.woff') format('woff');
+  font-weight: 400;
+  font-display: block;
+}
 
 :root {
   color-scheme: dark;
@@ -1166,6 +1177,7 @@ video.project-detail-cover,
   letter-spacing: .36em;
   text-indent: .36em;
 }
+.stage-entry-enter:lang(ko) { font-size: 12px; letter-spacing: .18em; text-indent: .18em; }
 .stage-entry-enter:is(:hover, :focus-visible) {
   color: #14120d;
   border-color: #fff;
@@ -1194,9 +1206,10 @@ video.project-detail-cover,
 .stage-entry-skip:is(:hover, :focus-visible) { color: var(--gold); }
 .stage-entry[inert] button { pointer-events: none; }
 .stage-entry[inert] .stage-entry-skip { visibility: hidden; }
+/* One Skip intro, in the bottom right corner from the entry until the intro ends. */
 .stage-intro-skip {
   position: absolute;
-  inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) auto auto;
+  inset: auto max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) auto;
   z-index: 5;
   min-width: 88px;
   color: var(--entry-ink);
@@ -1273,7 +1286,7 @@ video.project-detail-cover,
 .stage-story-line[data-voice="vibration"].is-active { animation: voice-resonate 1.8s cubic-bezier(.2, .6, .3, 1) both; }
 .stage-story-line[data-voice="vibration"].is-active .stage-story-glyph {
   animation: voice-tremor 1.4s ease-out both;
-  animation-delay: calc(var(--i) * 22ms);
+  animation-delay: calc(var(--i) * 22ms * var(--pace, 1));
 }
 @keyframes voice-resonate {
   0% { font-weight: 200; }
@@ -1286,12 +1299,12 @@ video.project-detail-cover,
 }
 @keyframes voice-tremor {
   0% { transform: none; }
-  10% { transform: translateY(-.07em); }
-  20% { transform: translateY(.06em); }
-  30% { transform: translateY(-.045em); }
-  42% { transform: translateY(.03em); }
-  56% { transform: translateY(-.015em); }
-  72% { transform: translateY(.006em); }
+  10% { transform: translateY(calc(-.07em * var(--fx, 1))); }
+  20% { transform: translateY(calc(.06em * var(--fx, 1))); }
+  30% { transform: translateY(calc(-.045em * var(--fx, 1))); }
+  42% { transform: translateY(calc(.03em * var(--fx, 1))); }
+  56% { transform: translateY(calc(-.015em * var(--fx, 1))); }
+  72% { transform: translateY(calc(.006em * var(--fx, 1))); }
   100% { transform: none; }
 }
 
@@ -1299,9 +1312,9 @@ video.project-detail-cover,
 .stage-story-line[data-voice="place"] { font-weight: 300; }
 .stage-story-line[data-voice="place"] .stage-story-glyph {
   opacity: 0;
-  transform: translate(var(--dx), var(--dy));
+  transform: translate(calc(var(--dx) * var(--fx, 1)), calc(var(--dy) * var(--fx, 1)));
   transition: transform 1.1s cubic-bezier(.2, .8, .2, 1), opacity .7s ease;
-  transition-delay: calc(var(--i) * 45ms);
+  transition-delay: calc(var(--i) * 45ms * var(--pace, 1));
 }
 .stage-story-line[data-voice="place"]:is(.is-active, .is-past) .stage-story-glyph {
   opacity: 1;
@@ -1316,14 +1329,14 @@ video.project-detail-cover,
 }
 .stage-story-line[data-voice="play"].is-active .stage-story-glyph {
   animation: voice-bounce .8s cubic-bezier(.3, 0, .4, 1) both;
-  animation-delay: calc(var(--i) * 50ms);
+  animation-delay: calc(var(--i) * 50ms * var(--pace, 1));
 }
 @keyframes voice-bounce {
-  0% { opacity: 0; transform: translateY(-1.1em); }
+  0% { opacity: 0; transform: translateY(calc(-1.1em * var(--fx, 1))); }
   40% { opacity: 1; transform: none; }
-  58% { transform: translateY(-.28em); }
+  58% { transform: translateY(calc(-.28em * var(--fx, 1))); }
   74% { transform: none; }
-  87% { transform: translateY(-.08em); }
+  87% { transform: translateY(calc(-.08em * var(--fx, 1))); }
   100% { opacity: 1; transform: none; }
 }
 
@@ -1332,7 +1345,7 @@ video.project-detail-cover,
 .stage-story-line[data-voice="helps"] .stage-story-glyph { position: relative; }
 .stage-story-line[data-voice="helps"].is-active .stage-story-glyph {
   animation: voice-type 60ms linear both;
-  animation-delay: calc(var(--i) * 60ms + 150ms);
+  animation-delay: calc(var(--i) * 60ms * var(--pace, 1) + 150ms);
 }
 .stage-story-line[data-voice="helps"] .stage-story-glyph::after {
   content: '';
@@ -1345,11 +1358,11 @@ video.project-detail-cover,
 }
 .stage-story-line[data-voice="helps"].is-active .stage-story-glyph::after {
   animation: voice-caret 60ms linear forwards;
-  animation-delay: calc(var(--i) * 60ms + 150ms);
+  animation-delay: calc(var(--i) * 60ms * var(--pace, 1) + 150ms);
 }
 .stage-story-line[data-voice="helps"].is-active .stage-story-word:last-child .stage-story-glyph:last-child::after {
   animation: voice-caret-blink 1s step-end infinite;
-  animation-delay: calc(var(--i) * 60ms + 150ms);
+  animation-delay: calc(var(--i) * 60ms * var(--pace, 1) + 150ms);
 }
 /* Short linear ramps instead of steps: a finished step can sit a hair short of its end and stick. */
 @keyframes voice-type { 0% { opacity: 0; } 10%, 100% { opacity: 1; } }
@@ -1378,7 +1391,7 @@ video.project-detail-cover,
   56%, 100% { opacity: 1; }
 }
 @keyframes voice-afterimage {
-  0% { text-shadow: -.2em 0 0 rgb(241 228 198 / .35), .2em 0 0 rgb(241 228 198 / .2), 0 0 2px rgb(6 5 4 / .9), 0 0 16px rgb(6 5 4 / .85); }
+  0% { text-shadow: calc(-.2em * var(--fx, 1)) 0 0 rgb(241 228 198 / .35), calc(.2em * var(--fx, 1)) 0 0 rgb(241 228 198 / .2), 0 0 2px rgb(6 5 4 / .9), 0 0 16px rgb(6 5 4 / .85); }
   100% { text-shadow: 0 0 0 rgb(241 228 198 / 0), 0 0 0 rgb(241 228 198 / 0), 0 0 2px rgb(6 5 4 / .9), 0 0 16px rgb(6 5 4 / .85); }
 }
 
@@ -1431,6 +1444,32 @@ video.project-detail-cover,
   outline: 1px solid currentColor;
   outline-offset: -3px;
 }
+.resonance-stage[data-entry="waiting"] .stage-intro-skip {
+  visibility: visible;
+  animation: stage-entry-appear 1s ease 1.26s both;
+}
+/* The story's language, always in the top right corner: a globe and the language it is told in. */
+.stage-language {
+  position: absolute;
+  inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) auto auto;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--entry-ink);
+  font: 600 10px/1 Inter, system-ui, sans-serif;
+  letter-spacing: .12em;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.stage-language svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.3; }
+.stage-language:is(:hover, :focus-visible) { color: var(--gold); }
+.stage-language:focus-visible { outline: 1px solid currentColor; outline-offset: -3px; }
 @media (prefers-reduced-motion: no-preference) {
   .resonance-stage:is([data-entry="entering"], [data-entry="entered"]):not([data-intro-complete]) .stage-intro-skip {
     visibility: visible;
@@ -1642,3 +1681,26 @@ video.project-detail-cover,
 }
 .stage-project-links[data-music-deck] .music-deck-tile .stage-project-title { display: none; }
 .music-deck-tile .music-deck-trigger img { object-fit: fill; }
+
+/* A Korean browser tells the story in Korean (story.js localize): Latin stays in Newsreader, Hangul
+   takes the matching serif, and the game line keeps its dots. */
+.stage-story:lang(ko) .stage-story-line,
+.stage-story:lang(ko) .stage-story-reach { font-family: Newsreader, 'Noto Serif KR', Georgia, serif; }
+/* Hangul fills the whole em where Latin letters stand at about seven tenths of it, so the Korean lines
+   are set a fifth smaller to read the same size as the English ones. */
+.stage-story:lang(ko) .stage-story-line { font-size: calc(clamp(28px, min(3.6vw, 5.6vh), 52px) * .8); }
+/* The movements are measured in em, so the smaller lines move them a quarter further and travel as
+   far as the English ones; story.js paces fewer Korean letters to last as long (--pace). */
+.stage-story:lang(ko) .stage-story-line { --fx: 1.25; }
+.stage-story:lang(ko) .stage-story-line[data-voice="play"] { --fx: 1; }
+.stage-story:lang(ko) .stage-story-line[data-voice="stays"] { font-size: calc(clamp(32px, min(4.4vw, 6.8vh), 64px) * .8); }
+/* The serif has no italic and no light weight belongs under 18px, so the small line stands upright at 400. */
+.stage-story:lang(ko) .stage-story-reach { font-style: normal; font-weight: 400; }
+/* A bitmap face that ships one weight only. */
+.stage-story:lang(ko) .stage-story-line[data-voice="play"] {
+  font-family: 'SEM Play Dots', 'Pixelify Sans', 'Courier New', monospace;
+  font-weight: 400;
+  font-synthesis-weight: none;
+  /* The dots stand as tall as the English pixel letters, at the English line's size. */
+  font-size: clamp(24px, min(3vw, 4.7vh), 44px);
+}
