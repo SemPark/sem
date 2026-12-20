@@ -37,6 +37,7 @@
     const arrival = { time: -Infinity, shown: false };
     const gatherSeconds = 0.9;
     const gatherSpread = 0.4;
+    const globeLandYaw = -0.35;
     const hash = (x, y) => {
       let a = (x * 0.1031) % 1, b = (y * 0.1031) % 1, c = a;
       const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
@@ -112,8 +113,12 @@
     // gathered: seconds since the icon first appeared.
     function paint(icon, time, gathered) {
       const still = motion.matches;
-      const turn = (period) => 2 * Math.PI * (time % period) / period;
-      const yaw = icon.yaw + (still ? 0 : icon.globe ? -turn(58) : 18 * Math.PI / 180 * Math.sin(turn(14)))
+      const turn = (period, seconds = time) => 2 * Math.PI * (seconds % period) / period;
+      // The globe first faces its widest spread of land (measured from its map grains, yaw -0.35
+      // shows the most), then turns from there, so it never opens on the Pacific.
+      const spun = Number.isFinite(arrival.time) ? Math.max(0, time - arrival.time) : 0;
+      const yaw = (icon.globe ? globeLandYaw : icon.yaw)
+        + (still ? 0 : icon.globe ? -turn(58, spun) : 18 * Math.PI / 180 * Math.sin(turn(14)))
         + 0.55 * sway.offset;
       const shift = 70 * sway.offset;
       const clock = time * 0.24;
@@ -860,7 +865,11 @@
       const age = motion.matches ? 0 : Math.max(0, time - 4.65);
       const turn = period => 2 * Math.PI * (age % period) / period;
       const swing = 18 * Math.PI / 180;
-      const yaw = index === 1 ? -turn(58) : swing * Math.sin(turn(14));
+      // The globe shows the camera the side at angle (0.75 standing yaw - this yaw); its land spans
+      // about -2.1 to 0 there (measured from its map grains). When the menu's names appear it stands
+      // at -1.4, well into the land, and its turn carries it across the rest for about 13 s.
+      const globeTurn = motion.matches ? 0 : 2 * Math.PI * (time - captionTime) / 58;
+      const yaw = index === 1 ? 0.75 + 1.4 - globeTurn : swing * Math.sin(turn(14));
       const cosine = Math.cos(yaw);
       const sine = Math.sin(yaw);
       const uprightCos = Math.cos(upright);

@@ -243,3 +243,12 @@ test('the big front icon gathers out of a swirl of grains once, inside its canva
   assert.match(source, /if \(first && !motion\.matches\) \{\n        label\.animate/);
   assert.doesNotMatch(source, /scatterSeconds/);
 });
+
+test('the globe opens on its land, not the Pacific, on the disc and as the big icon', () => {
+  const source = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(source, /const globeLandYaw = -0\.35;/);
+  assert.match(source, /const yaw = \(icon\.globe \? globeLandYaw : icon\.yaw\)/);
+  assert.match(source, /-turn\(58, spun\)/);
+  assert.match(source, /const globeTurn = motion\.matches \? 0 : 2 \* Math\.PI \* \(time - captionTime\) \/ 58;/);
+  assert.match(source, /const yaw = index === 1 \? 0\.75 \+ 1\.4 - globeTurn/);
+});

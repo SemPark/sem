@@ -27,7 +27,7 @@ test('the home orbit advances beyond a partial arc and the disc follows through 
 const section = renderer.slice(renderer.indexOf('    function setSculptureRotation('),
   renderer.indexOf('    function appendMeshSilhouette('));
 const angles = runInNewContext(`
-  const motion = {matches: false}, pivotHeights = [0.35,0.49,0.49,0.49,0.46], rotationOffset = 0;
+  const captionTime = 6.82, motion = {matches: false}, pivotHeights = [0.35,0.49,0.49,0.49,0.46], rotationOffset = 0;
   const orbit = new Float64Array(5 * 12);
   ${section}
   (index, age, reduced = false) => {
@@ -49,9 +49,12 @@ test('four model fronts have the same left and right local yaw, with the origina
   assert.match(renderer, /turnHome\(Math\.max\(0, orbitTime - lastOrbitTime\) \* 0\.035\)/);
 });
 
-test('the website globe keeps its distinct reverse spin', () => {
-  close(angles(1, 14.5), -Math.PI / 2);
-  close(angles(1, 29), -Math.PI);
-  close(angles(1, 58), 0);
-  close(angles(1, 14.5, true), 0);
+test('the website globe keeps its distinct reverse spin, from its land when the names appear', () => {
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const names = captionAge => angles(1, 6.82 - 4.65 + captionAge);
+  close(wrap(names(0) - 2.15), 0);
+  close(wrap(names(14.5) - 2.15 + Math.PI / 2), 0);
+  close(wrap(names(29) - 2.15 + Math.PI), 0);
+  close(wrap(names(58) - 2.15), 0);
+  close(wrap(angles(1, 14.5, true) - 2.15), 0);
 });
