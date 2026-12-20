@@ -620,6 +620,9 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
 
   let ground = seed.w == 3.0;
   if (seed.w == 0.0 || ground) {
+    let fallDelay = hash(vec2f(f32(index % 16411u) + 4.2, f32(index / 16411u) + 2.6));
+    let launchTime = fallDelay * 0.37;
+    if (t <= launchTime) { return hiddenGrain(corner); }
     // Start the broad leading fall beyond the upper edge before it joins
     // the existing outward sweep.
     let launch = hash(vec2f(f32(index % 15373u), f32(index / 15373u) + 13.0));
@@ -643,8 +646,6 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
     let surface = mix(topY + 0.014, 0.012, breach);
     let bounce = sin(sweep * 3.14159265) * (0.025 + 0.076 * launch) * breach;
     let origin = vec3f(cos(angle) * radius, mix(peak, surface, land) + bounce, sin(angle) * radius);
-    let fallDelay = hash(vec2f(f32(index % 16411u) + 4.2, f32(index / 16411u) + 2.6));
-    let launchTime = fallDelay * 0.37;
     let entry = smoothstep(launchTime, 0.68 + 0.42 * launch + 0.12 * fallDelay, t);
     var arriving = origin;
     if (entry < 1.0) {
@@ -683,6 +684,7 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
     let fallSpeed = mix(0.21, 0.34, grain);
     let ongoing = fract(seed.y * 137.41 + seed.z * 47.1) > 0.48;
     let release = select(0.45 * delay, delay / fallSpeed, ongoing);
+    if (t <= release) { return hiddenGrain(corner); }
     let contact = 0.23 + 0.065 * seed.z;
     let lap = fract(max(0.0, t - release) * fallSpeed);
     let age = 1.0 - pow(1.0 - lap, 1.30);
@@ -722,10 +724,12 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
     // The existing rim spill keeps flowing during the camera move and hold.
     let outsideSpeed = mix(0.15, 0.25, grain);
     let age = fract(t * outsideSpeed + fract(seed.x * 12.736 + seed.y * 7.31));
+    let fall = smoothstep(0.30, 0.63, age);
+    let edgeArrival = contactStart + mix(0.49, 1.02, fall) + 0.14 * seed.y;
+    if (t <= edgeArrival) { return hiddenGrain(corner); }
     let angle = seed.x + t * 0.085 + 0.052 * sin(seed.x * 23.8 + seed.z * 6.4 + age * tau);
     let bearing = vec2f(cos(angle), sin(angle));
     let approach = smoothstep(0.0, 0.31, age);
-    let fall = smoothstep(0.30, 0.63, age);
     let deposit = smoothstep(0.62, 0.90, age);
     let returnUnderneath = smoothstep(0.89, 1.0, age);
     let lobe = 0.60 + 0.40 * square(sin(seed.x * 2.5 + 0.5));
@@ -751,10 +755,12 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
     let floorLight = floorGlint * (0.39 + grain * 0.82) * (1.0 + 0.26 * nearFloor);
     let fallingLight = mix(mix(surfaceLight, curtainLight, approach), floorLight, hasLanded)
         * (1.0 - smoothstep(0.89, 0.98, age));
-    let edgeArrival = contactStart + mix(0.49, 1.02, fall) + 0.14 * seed.y;
     let visible = smoothstep(edgeArrival, edgeArrival + 0.38, t);
     strength = visible * mix(fallingLight, surfaceLight, rejoin) * mix(0.61, 1.0, desktop);
   } else if (seed.w >= 4.0) {
+    // Unselected icon grains emit no light or depth before their carrier fade starts.
+    let focusWeight = selectedWeight();
+    if (t <= sculptureStart - 1.05 && focusWeight == 0.0) { return hiddenGrain(corner); }
     let category = u32(seed.w) - 4u;
     let figure = orbit.figures[category];
     let focus = categoryFocus(category);
@@ -803,7 +809,6 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
     let surfaceGrains = smoothstep(sculptureStart - 1.05, sculptureStart - 0.30, t);
     strength = mix(surfaceGrains * (0.048 + water.y * (0.13 + grain * 0.18)), strength, transfer);
 
-    let focusWeight = selectedWeight();
     if (focusWeight > 0.46 && focus < focusWeight) {
       // Reassign existing grains from the other three sculptures to distinct
       // samples on the selected sculpture, after they have joined the wave.
