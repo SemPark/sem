@@ -1274,26 +1274,27 @@
             }
             if (holdingOpening() || approaching) return;
 
+            const stripVertices = 4;
             // Reflections already apply the disc's occlusion in world space.
             pass.setPipeline(groups.reflections);
-            pass.draw(vertices, Math.floor(count / 4), 0, firstInstance / 4);
+            pass.draw(stripVertices, Math.floor(count / 4), 0, firstInstance / 4);
 
             const flowCount = count - iconCount;
             if (iconCount) {
               pass.setPipeline(groups.iconDepth);
-              pass.draw(vertices, iconCount, 0, firstInstance + flowCount);
+              pass.draw(stripVertices, iconCount, 0, firstInstance + flowCount);
               if (silhouetteLength) pass.setVertexBuffer(0, silhouetteBuffer);
               const transitioning = expansion.some((value) => value > 0.025);
               const perIcon = orbitMetadata[1];
               if (transitioning) {
                 // Selected icons can borrow detail grains from all four seed ranges.
                 pass.setPipeline(groups.icons);
-                pass.draw(vertices, iconCount, 0, firstInstance + flowCount);
+                pass.draw(stripVertices, iconCount, 0, firstInstance + flowCount);
               }
               for (const index of iconOrder) {
                 if (!transitioning) {
                   pass.setPipeline(groups.icons);
-                  pass.draw(vertices, perIcon, 0, firstInstance + flowCount + index * perIcon);
+                  pass.draw(stripVertices, perIcon, 0, firstInstance + flowCount + index * perIcon);
                 }
                 pass.setPipeline(groups.labels);
                 pass.draw(6, 1, 0, index);
@@ -1304,10 +1305,10 @@
                 }
               }
               pass.setPipeline(groups.carriers);
-              pass.draw(vertices, iconCount, 0, firstInstance + flowCount);
+              pass.draw(stripVertices, iconCount, 0, firstInstance + flowCount);
             }
             pass.setPipeline(iconCount ? groups.flow : groups.icons);
-            pass.draw(vertices, flowCount, 0, firstInstance);
+            pass.draw(stripVertices, flowCount, 0, firstInstance);
             if (deck[0] > 0) {
               pass.setPipeline(groups.projectLinks);
               pass.draw(6, Math.max(0, 3 * deck[3] - 1) * 2400);
@@ -1403,23 +1404,26 @@
       const additiveTarget = { format, blend: { color: additive, alpha: additive } };
       const overTarget = { format, blend: { color: over, alpha: over } };
       const pipeline = (vertex, fragment, target, depthWriteEnabled = false, depthCompare = 'less-equal',
-        buffers = [], constants = {}) =>
+        buffers = [], constants = {}, topology = 'triangle-list') =>
         device.createRenderPipelineAsync({
           layout: pipelineLayout,
           vertex: { module: shader, entryPoint: vertex, buffers, constants },
           fragment: { module: shader, entryPoint: fragment, targets: [target] },
+          primitive: { topology },
           depthStencil: { format: 'depth32float', depthWriteEnabled, depthCompare },
         });
+      const particlePipeline = (vertex, fragment, target, depthWriteEnabled = false, depthCompare = 'less-equal') =>
+        pipeline(vertex, fragment, target, depthWriteEnabled, depthCompare, [], {}, 'triangle-strip');
       const [scene, reflections, iconDepth, icons, labels, iconOcclusion, carriers, flow, projectLinks, mediaArt] = await Promise.all([
         pipeline('sceneVertex', 'sceneFragment', { format }, true),
-        pipeline('reflectedParticleVertex', 'particleFragment', additiveTarget, false, 'always'),
-        pipeline('iconDepthVertex', 'particleDepth', { format, writeMask: 0 }, true),
-        pipeline('particleVertex', showCategories ? 'iconColorFragment' : 'particleFragment', additiveTarget),
+        particlePipeline('reflectedParticleVertex', 'particleFragment', additiveTarget, false, 'always'),
+        particlePipeline('iconDepthVertex', 'particleDepth', { format, writeMask: 0 }, true),
+        particlePipeline('particleVertex', showCategories ? 'iconColorFragment' : 'particleFragment', additiveTarget),
         pipeline('labelVertex', 'labelFragment', overTarget, true),
         pipeline('iconOcclusionVertex', 'iconOcclusionFragment', { format, writeMask: 0 }, true, 'less-equal',
           [{ arrayStride: silhouetteStride * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }]),
-        pipeline('carrierVertex', 'particleFragment', additiveTarget),
-        pipeline('particleVertex', 'flowFragment', overTarget),
+        particlePipeline('carrierVertex', 'particleFragment', additiveTarget),
+        particlePipeline('particleVertex', 'flowFragment', overTarget),
         pipeline('projectConnectionVertex', 'particleFragment', additiveTarget),
         pipeline('mediaArtVertex', 'particleFragment', additiveTarget, false, 'always', [],
           { ringLeadSeconds, ringPassSeconds, grainsPerRing, ringCount }),

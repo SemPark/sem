@@ -170,12 +170,13 @@ fn wavePattern(p: vec2f, clock: f32) -> vec2f {
   return vec2f(0.025 + height, crest);
 }
 
-fn waves(p: vec2f, t: f32) -> vec2f {
+fn waves(p: vec2f, t: f32, flow: f32) -> vec2f {
+  if (flow == 0.0) { return vec2f(0.0); }
   return wavePattern(p, t);
 }
 
 fn waterHeight(p: vec2f, t: f32, flow: f32) -> f32 {
-  return topY + flow * waves(p, t).x;
+  return topY + flow * waves(p, t, flow).x;
 }
 
 // Keep moving grains closer together just after they reach the floor.
@@ -663,7 +664,7 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
           * (1.0 - smoothstep(6.2, 10.8, radius));
     } else {
       let rest = smoothstep(1.70 + launch * 0.17, 2.75 + scatter * 0.20, t);
-      let water = waves(origin.xz, t);
+      let water = waves(origin.xz, t, flow);
       let crest = smoothstep(0.32, 0.96, water.y);
       let atEdge = smoothstep(disc - 0.15, disc - 0.005, radius);
       let onDisc = flow * rest * (1.0 - atEdge);
@@ -714,7 +715,7 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
 
     let glint = 0.68 + 0.32 * sin(t * 7.2 + seed.x * 42.0);
     let rainLight = (0.51 + 0.79 * grain) * glint * mix(1.0, 0.53, solo);
-    let surfaceLight = 0.15 + 0.33 * grain + 0.16 * flow * waves(surfacePoint, t).y;
+    let surfaceLight = 0.15 + 0.33 * grain + 0.16 * flow * waves(surfacePoint, t, flow).y;
     let floorCrest = 0.70 + 0.30 * square(sin(deposit * 9.0 - seed.x * 0.8));
     let nearFloor = smoothstep(0.94, 1.0, spill) * (1.0 - smoothstep(0.14, 0.55, floorReach));
     let floorLight = (0.19 + 0.48 * grain) * floorCrest * (1.0 + 0.18 * nearFloor);
@@ -739,7 +740,7 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
     let floorReach = spread * (0.56 + grain * 1.76) + square(spread) * (0.55 + grain * 0.72);
     let floorRadius = drape + floorReach * lobe;
     let radius = mix(floorRadius, carrierRadius, returnUnderneath);
-    let crest = waves(bearing * min(radius, disc - 0.018), t);
+    let crest = waves(bearing * min(radius, disc - 0.018), t, flow);
     let above = topY + flow * (0.025 + crest.x * mix(1.0, 0.48, approach * (1.0 - returnUnderneath)));
     let floor = 0.013 + sin(deposit * 3.14159265) * 0.031 * grain;
     let sunk = mix(mix(above, floor, fall * fall), -0.064, returnUnderneath);
@@ -922,20 +923,25 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
   return ParticleOutput(vec4f(vertex, depth, 1.0), sprite, color, intensity, footprint);
 }
 
-@vertex fn particleVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
-  return drawParticle(corner, index, false, false, false);
+// The strip visits the same four corners as the two triangles in quad.
+fn stripCorner(vertex: u32) -> u32 {
+  return select(vertex, 5u, vertex == 3u);
 }
 
-@vertex fn reflectedParticleVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
-  return drawParticle(corner, index * 4u, true, false, false);
+@vertex fn particleVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  return drawParticle(stripCorner(vertex), index, false, false, false);
 }
 
-@vertex fn carrierVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
-  return drawParticle(corner, index, false, true, false);
+@vertex fn reflectedParticleVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  return drawParticle(stripCorner(vertex), index * 4u, true, false, false);
 }
 
-@vertex fn iconDepthVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
-  return drawParticle(corner, index, false, false, true);
+@vertex fn carrierVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  return drawParticle(stripCorner(vertex), index, false, true, false);
+}
+
+@vertex fn iconDepthVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  return drawParticle(stripCorner(vertex), index, false, false, true);
 }
 
 @vertex fn iconOcclusionVertex(@location(0) position: vec3f) -> @builtin(position) vec4f {
