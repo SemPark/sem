@@ -100,7 +100,7 @@ test('two more film rings follow the fifth close behind, each faster than the la
   const renderer = readFileSync('renderer/renderer.js', 'utf8');
   // Drawn as two more rings of grains after the five, without changing the opening's length.
   assert.match(renderer, /const trailRings = 2;/);
-  assert.match(renderer, /pass\.draw\(6, grainsPerRing \* \(ringCount \+ trailRings\)\);/);
+  assert.match(renderer, /pass\.draw\(stripVertices, grainsPerRing \* \(ringCount \+ trailRings\)\);/);
   // Each rides a lane a little behind the fifth ring's plane and rushes off harder.
   assert.match(shader, /const trailGap = array<f32, 3>\(0\.0, 0\.35, 0\.7\);/);
   assert.match(shader, /const trailRush = array<f32, 3>\(2\.2, \d\.\d+, \d\.\d+\);/);

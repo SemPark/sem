@@ -5,7 +5,8 @@
   const clear = 0.55;
   // The signature waits until the last line has wholly faded.
   const signatureDelay = 0.9;
-  const signatureClear = 0.5;
+  // It leaves 1.4 s before the hold ends, so it has wholly faded before the sand falls.
+  const signatureClear = 1.4;
 
   function beat(time, { lead, pass, count, hold }) {
     for (let ring = 0; ring < count; ring++) {

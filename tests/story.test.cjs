@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
+const styles0 = () => readFileSync('styles.css', 'utf8');
 
 const lines = [
   'Start with a vibration.',
@@ -44,15 +45,28 @@ test('each ring line waits for its ring to settle and leaves before the next', (
   assert.equal(beat(0.9 + 20 + 0.2, timing), '');
   assert.equal(beat(0.9 + 20 + 0.6, timing), '');
   assert.equal(beat(0.9 + 20 + 1.0, timing), 'signature');
-  assert.equal(beat(0.9 + 20 + 3.4, timing), 'signature');
-  assert.equal(beat(0.9 + 20 + 3.6, timing), '');
+  assert.equal(beat(0.9 + 20 + 2.5, timing), 'signature');
+  assert.equal(beat(0.9 + 20 + 2.7, timing), '', 'The signature leaves 1.4 s before the hold ends');
 });
 
 test('the rings pass slowly enough to read each line', () => {
   const renderer = readFileSync('renderer/renderer.js', 'utf8');
   // Slowed from four seconds so each line has time for its own typographic entrance.
   assert.match(renderer, /const ringPassSeconds = 4\.5;/);
-  assert.match(renderer, /const overheadHoldSeconds = 4;/);
+  // The signature holds long enough for the name and the line under it to be read in full.
+  assert.match(renderer, /const overheadHoldSeconds = 7\.4;/);
+  // The signature is wholly gone (1.2 s fade) before the hold ends and the sand falls.
+  assert.match(styles0(), /transition: opacity 1\.2s ease, filter 1\.2s ease;/);
+  const styles = readFileSync('styles.css', 'utf8');
+  assert.match(styles, /\.stage-story-signature\.is-active \.stage-story-reach \{ transition-delay: \.9s; transition-duration: 1\.2s; \}/);
+  const sandbox = {};
+  runInNewContext(readFileSync('story.js', 'utf8'), sandbox);
+  const timing = { lead: 0.9, pass: 4.5, count: 5, hold: 7.4 };
+  const end = 0.9 + 4.5 * 5;
+  // Shown from 0.9 s after the last ring; the line under the name is in full by 0.9 + 2.1 s and
+  // stays 3 s more; it leaves with time to fade before the hold ends.
+  assert.equal(sandbox.portfolioStory.beat(end + 0.9 + 2.1 + 2.9, timing), 'signature');
+  assert.equal(sandbox.portfolioStory.beat(end + 7.4 - 1.3, timing), '');
   assert.match(renderer, /portfolioStory/);
 });
 

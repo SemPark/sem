@@ -329,13 +329,17 @@ reduceMotion.addEventListener('change', () => {
     stopDetailPlayback();
     resetCoverTransition();
     if (folding && detail.open) detail.close();
-    else detail.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
+    else {
+      detail.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
+      if (detail.open) detail.setAttribute('data-stage-covered', '');
+    }
   } else {
     startDetailPlayback();
   }
 });
 
 function enterDetail(source, sourceTitle, fromNext, showGold) {
+  if (reduceMotion.matches || fromNext) detail.setAttribute('data-stage-covered', '');
   if (reduceMotion.matches) return;
   const hasSource = Boolean(source?.width && !detailCover.hidden);
   // Start with a gentle acceleration instead of holding, then rushing to the final size.
@@ -348,7 +352,12 @@ function enterDetail(source, sourceTitle, fromNext, showGold) {
       { backgroundColor: '#100e0b', offset: .72 },
       { backgroundColor: '#100e0b' },
     ] : [{ backgroundColor: clearBackground }, { backgroundColor: '#100e0b' }];
-    detail.animate(background, { duration, easing: hasSource ? 'cubic-bezier(.36,.07,.40,1)' : 'linear' });
+    const backdrop = detail.animate(background, {
+      duration, easing: hasSource ? 'cubic-bezier(.36,.07,.40,1)' : 'linear',
+    });
+    backdrop.onfinish = () => {
+      if (detail.open && !folding) detail.setAttribute('data-stage-covered', '');
+    };
   }
   if (!detailCover.hidden) {
     const initial = coverFrame(source, coverSurface.getBoundingClientRect());
@@ -381,6 +390,7 @@ async function foldDetail() {
     return;
   }
   folding = true;
+  detail.removeAttribute('data-stage-covered');
   detailReveals?.disconnect();
   detail.setAttribute('data-folding', '');
   // Bring the same cover back into view when the close action starts below it.
@@ -596,6 +606,7 @@ detail.addEventListener('close', () => {
   episodePosters?.disconnect();
   stopDetailPlayback();
   folding = false;
+  detail.removeAttribute('data-stage-covered');
   detail.removeAttribute('data-folding');
   detail.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
   if (projectLinks.hasAttribute('data-music-deck')) {

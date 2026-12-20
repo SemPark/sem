@@ -11,10 +11,181 @@
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const desktop = matchMedia('(min-width: 801px) and (hover: hover) and (pointer: fine)');
   const compactDeck = matchMedia('(max-width: 640px)');
+  const compactHome = matchMedia('(max-width: 640px) and (orientation: portrait), (pointer: coarse)');
   const program = globalThis.resonanceProgram;
   let started = false;
 
   const holdingOpening = () => stage.dataset.entry === 'waiting' || stage.dataset.entry === 'entering';
+
+  function createFrontCategory(button, links, seeds, firstIcon, grainsPerIcon) {
+    const preview = button.querySelector('canvas');
+    const label = button.querySelector('span');
+    const context = preview.getContext('2d');
+    if (!context) return;
+    const { width, height } = preview;
+    const images = [];
+    let current;
+    let pressed;
+
+    const image = context.createImageData(width, height);
+    const glow = new Float32Array(width * height);
+    let frameRequest = 0;
+    // Scrolling the disc sideways drags the icon behind it; when the scroll stops a spring
+    // carries it past the middle and back, so it settles with a recoil.
+    const sway = { push: 0, offset: 0, speed: 0, angle: undefined, time: 0 };
+    const hash = (x, y) => {
+      let a = (x * 0.1031) % 1, b = (y * 0.1031) % 1, c = a;
+      const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
+      a += d; b += d; c += d;
+      return (((a + b) * c) % 1 + 1) % 1;
+    };
+
+    // The icon's grains in its own space, the canvas fit, and each grain's tone and phase.
+    function prepare(index) {
+      const first = (firstIcon + index * grainsPerIcon) * 4;
+      const yaw = index === 1 ? 0.75 : 0.12;
+      const grains = new Float32Array(grainsPerIcon * 5);
+      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+      for (let i = 0; i < grainsPerIcon; i++) {
+        const offset = first + i * 4;
+        const x = seeds[offset] * Math.cos(yaw) - seeds[offset + 2] * Math.sin(yaw);
+        const y = -seeds[offset + 1];
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+        const finish = seeds[offset + 3] % 1;
+        // The globe stores a direct map value. Meshes store a six-bit surface tone.
+        const tone = index === 1 ? finish : (Math.round(finish * 1048576) >>> 14) / 63;
+        const grainIndex = firstIcon + index * grainsPerIcon + i;
+        const phase = hash(grainIndex % 17081, Math.floor(grainIndex / 17081));
+        grains.set([seeds[offset], seeds[offset + 1], seeds[offset + 2], tone, phase], i * 5);
+      }
+      // The icon keeps its former size in the middle 80% of the canvas, so grains that leap out
+      // of it have room instead of being cut at the edge. The long, thin guitar is held back by the
+      // width alone, so it takes more of it (and a wider canvas, data-wide in styles.css).
+      const across = index === musicIndex ? 0.92 : 0.8;
+      const scale = Math.min((width * across - 24) / (right - left), (height * 0.8 - 18) / (bottom - top));
+      return { grains, yaw, globe: index === 1, scale, centerX: (right + left) / 2, centerY: (bottom + top) / 2 };
+    }
+
+    function dot(pixel, opacity) {
+      if (pixel < 0 || pixel >= width * height) return;
+      // Grains add up where they overlap, like the additive grains on the disc.
+      glow[pixel] += opacity / 255;
+    }
+
+    // Gold where light is thin; where it piles up past full it whitens, as on the disc icons.
+    function develop() {
+      const data = image.data;
+      for (let pixel = 0; pixel < glow.length; pixel++) {
+        const value = glow[pixel];
+        const offset = pixel * 4;
+        if (value <= 0) { data[offset + 3] = 0; continue; }
+        const white = Math.min(1, Math.max(0, value - 1) * 0.6);
+        data[offset] = 251 + 4 * white;
+        data[offset + 1] = 219 + 30 * white;
+        data[offset + 2] = 160 + 74 * white;
+        data[offset + 3] = Math.min(255, value * 255);
+      }
+      context.putImageData(image, 0, 0);
+    }
+
+    // The same motion as the icons on the disc (resonance.wgsl, the seed.w >= 4 branch and
+    // setSculptureRotation): the shape swings 18 degrees every 14 s (the globe turns once in 58 s),
+    // and now and then a bright grain leaps out of the surface and falls back.
+    function draw(time) {
+      const icon = images[current];
+      if (!icon) return;
+      glow.fill(0);
+      const still = motion.matches;
+      const turn = (period) => 2 * Math.PI * (time % period) / period;
+      const yaw = icon.yaw + (still ? 0 : icon.globe ? -turn(58) : 18 * Math.PI / 180 * Math.sin(turn(14)))
+        + 0.55 * sway.offset;
+      const shift = 70 * sway.offset;
+      const clock = time * 0.24;
+      const cosine = Math.cos(yaw), sine = Math.sin(yaw);
+      const pitchCos = Math.cos(0.15), pitchSin = Math.sin(0.15);
+      const { grains, scale, centerX, centerY, globe } = icon;
+      for (let i = 0; i < grainsPerIcon; i++) {
+        const o = i * 5;
+        const phase = grains[o + 4];
+        const grain = phase * phase;
+        const shimmer = still ? 0.5 : 0.5 + 0.5 * Math.sin(phase * 38 + clock * 3.45);
+        const breathing = Math.sin(clock * 2.2 - clock + phase * 7);
+        const high = Math.min(1, Math.max(0, (phase - 0.83) / 0.17));
+        const fray = still ? 0 : shimmer ** 7 * (0.028 + 0.10 * high * high * (3 - 2 * high));
+        const localX = grains[o] - fray;
+        const localZ = grains[o + 2] + fray * breathing;
+        const x = localX * cosine - localZ * sine;
+        const depth = localX * sine + localZ * cosine;
+        const y = -(grains[o + 1] + fray * 0.68) * pitchCos + depth * pitchSin;
+        const px = width / 2 + (x - centerX) * scale + shift * (1 + 0.25 * y);
+        const py = height / 2 + (y - centerY) * scale;
+        const facing = globe ? Math.max(0, Math.min(1, (depth + 0.025) * 9)) : 1;
+        // About 40% brighter than before, so the chosen icon reads first.
+        const light = (0.56 + 1.48 * grain + 0.19 * shimmer) * 1.7;
+        const level = (44 + 203 * grains[o + 3]) * facing * light;
+        const pixel = Math.round(py) * width + Math.round(px);
+        dot(pixel, level);
+        dot(pixel + 1, level * 0.7);
+        dot(pixel + width, level * 0.7);
+      }
+      develop();
+    }
+
+    function settle(now) {
+      const delta = Math.min(0.05, Math.max(0, now / 1000 - (settle.time ?? now / 1000)));
+      settle.time = now / 1000;
+      // The scroll's pull fades quickly once the finger stops; the spring is underdamped.
+      sway.push *= Math.exp(-delta * 9);
+      const pull = 140 * (sway.push - sway.offset) - 6 * sway.speed;
+      sway.speed += pull * delta;
+      sway.offset += sway.speed * delta;
+    }
+
+    function animate(now) {
+      frameRequest = 0;
+      if (button.hidden) return;
+      settle(now);
+      if (preview.offsetWidth) draw(now / 1000);
+      if (!motion.matches) frameRequest = requestAnimationFrame(animate);
+    }
+
+    button.addEventListener('pointerdown', () => { pressed = current; });
+    button.addEventListener('pointercancel', () => { pressed = undefined; });
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const index = event.detail > 0 ? pressed ?? current : current;
+      pressed = undefined;
+      const link = links[index];
+      if (event.detail === 0) link?.focus({ preventScroll: true });
+      link?.click();
+    });
+
+    return (index, angle) => {
+      const now = performance.now() / 1000;
+      if (!motion.matches && angle !== undefined && sway.angle !== undefined) {
+        let turned = angle - sway.angle;
+        turned -= 2 * Math.PI * Math.round(turned / (2 * Math.PI));
+        const delta = now - sway.time;
+        if (delta > 0 && delta < 0.2) {
+          sway.push = Math.max(-1, Math.min(1, sway.push + (-0.35 * turned / delta - sway.push) * 0.5));
+        }
+      }
+      sway.angle = angle;
+      sway.time = now;
+      if (current === index) return;
+      current = index;
+      button.hidden = index === undefined;
+      if (button.hidden) return;
+      button.toggleAttribute('data-wide', index === musicIndex);
+      images[index] ??= prepare(index);
+      label.textContent = links[index].textContent.trim();
+      draw(performance.now() / 1000);
+      if (!frameRequest) frameRequest = requestAnimationFrame(animate);
+    };
+  }
 
   async function start() {
     if (started || entrance.hidden || !navigator.gpu || !program) return;
@@ -76,6 +247,7 @@
     let silhouetteVertices;
     let silhouetteBuffer;
     const filledCategories = [musicIndex, 1, gamesIndex, appsIndex, videoIndex];
+    let showFrontCategory;
     const pivotHeights = [0.35, 0.49, 0.49, 0.49, 0.46];
     let globeOutline;
     const silhouetteRanges = Array.from({ length: categoryCount }, () => [0, 0]);
@@ -153,7 +325,7 @@
     const artDuration = ringLeadSeconds + ringPassSeconds * ringCount;
     const artBackgroundFade = 0.65;
     // The overhead view holds while the signature settles in the last ring.
-    const overheadHoldSeconds = 4;
+    const overheadHoldSeconds = 7.4;
     const story = stage.querySelector('.stage-story');
     const storyTiming = { lead: ringLeadSeconds, pass: ringPassSeconds, count: ringCount, hold: overheadHoldSeconds };
     const approachDuration = artDuration + overheadHoldSeconds;
@@ -596,12 +768,19 @@
       return Array.from(indices, (n) => points.slice(n, n + 3));
     }
 
+    function appendSilhouetteVertex(point) {
+      const x = point[0];
+      const y = point[1];
+      const depth = point[2];
+      silhouetteVertices[silhouetteLength++] = x * 2 / viewWidth - 1;
+      silhouetteVertices[silhouetteLength++] = 1 - y * 2 / viewHeight;
+      silhouetteVertices[silhouetteLength++] = depth / (depth + 1);
+    }
+
     function appendSilhouetteTriangle(a, b, c) {
-      for (const [x, y, depth] of [a, b, c]) {
-        silhouetteVertices[silhouetteLength++] = x * 2 / viewWidth - 1;
-        silhouetteVertices[silhouetteLength++] = 1 - y * 2 / viewHeight;
-        silhouetteVertices[silhouetteLength++] = depth / (depth + 1);
-      }
+      appendSilhouetteVertex(a);
+      appendSilhouetteVertex(b);
+      appendSilhouetteVertex(c);
     }
 
     function appendGlobeSilhouette(points, frontCenter) {
@@ -644,19 +823,27 @@
       ], rotationOffset + index * 12);
     }
 
-    function appendMeshSilhouette({ positions, indices }, projectLocal) {
-      const projected = [];
-      for (let offset = 0; offset < positions.length; offset += 3) {
-        const point = projectLocal(positions[offset], positions[offset + 1], positions[offset + 2]);
+    function appendMeshSilhouette(mesh, projectLocal) {
+      const { positions, indices } = mesh;
+      let projected = [];
+      if (desktop.matches) {
+        mesh.projected ??= Array.from({ length: positions.length / 3 }, () => [0, 0, 0]);
+        projected = mesh.projected;
+      }
+      let crown;
+      for (let vertex = 0, offset = 0; offset < positions.length; vertex++, offset += 3) {
+        const point = projectLocal(positions[offset], positions[offset + 1], positions[offset + 2],
+          projected[vertex]);
         // Bias the mesh behind its surface grains while still masking the scene.
         point[2] += 0.010;
-        projected.push(point);
+        projected[vertex] = point;
+        if (!crown || point[1] < crown[1]) crown = point;
       }
       for (let offset = 0; offset < indices.length; offset += 3) {
         appendSilhouetteTriangle(projected[indices[offset]], projected[indices[offset + 1]],
           projected[indices[offset + 2]]);
       }
-      return projected.reduce((crown, point) => point[1] < crown[1] ? point : crown, projected[0]);
+      return crown;
     }
 
     function setDeckItems() {
@@ -1010,11 +1197,13 @@
       const fit = Math.max(0, Math.min(1, (aspect - 0.55) / 0.67));
       const compact = fit * fit * (3 - 2 * fit);
 
-      function project(x, y, z) {
+      function project(x, y, z, point = [0, 0, 0]) {
         const depth = (y - cameraY) * forwardY + (z - cameraZ) * forwardZ;
         const vertical = -(y - cameraY) * forwardZ + (z - cameraZ) * forwardY;
-        return [(1 + deckPose[1]) * viewWidth / 2 + focal * x / depth,
-          (1 - shift) * viewHeight / 2 - focal * vertical / depth, depth];
+        point[0] = (1 + deckPose[1]) * viewWidth / 2 + focal * x / depth;
+        point[1] = (1 - shift) * viewHeight / 2 - focal * vertical / depth;
+        point[2] = depth;
+        return point;
       }
 
       placeDeckProjects(project);
@@ -1066,6 +1255,7 @@
       silhouetteLength = 0;
       for (const range of silhouetteRanges) range[1] = 0;
       const leadFocus = Math.max(...expansion);
+      const showDesktopHomeLabels = desktop.matches && selection === -1 && leadFocus < 0.01;
       links.forEach((link, index) => {
         const focus = expansion[index];
         const phase = orbitAngle + index * 2 * Math.PI / categoryCount;
@@ -1110,7 +1300,7 @@
           const tilt = index === 1 ? 0 : deckBlend;
           const tiltCos = Math.cos(-1.36 * tilt);
           const tiltSin = Math.sin(-1.36 * tilt);
-          const projectLocal = (u, v, w) => {
+          const projectLocal = (u, v, w, point) => {
             const pivot = orbit[row + 3];
             const y = v - pivot;
             const spunX = orbit[row] * u + orbit[row + 1] * y + orbit[row + 2] * w;
@@ -1119,7 +1309,7 @@
             const rotatedY = (spunY - 0.43) * tiltCos - spunZ * tiltSin + 0.43 + 0.20 * tilt;
             const rotatedZ = (spunY - 0.43) * tiltSin + spunZ * tiltCos;
             return project(x + (spunX * cosine - rotatedZ * sine) * scale,
-              base + rotatedY * scale, z + (spunX * sine + rotatedZ * cosine) * scale);
+              base + rotatedY * scale, z + (spunX * sine + rotatedZ * cosine) * scale, point);
           };
           const first = silhouetteLength / silhouetteStride;
           if (index === 1) {
@@ -1156,7 +1346,8 @@
           labelCenter * 2 / viewWidth - 1,
           1 - labelY * 2 / viewHeight,
           crownDepth + (deckLabelDepth - crownDepth) * labelBlend,
-          showLabels && !link.inert ? resolve : 0,
+          // Desktop names are visible on the orbit, as well as in the open category.
+          showLabels && !link.inert ? resolve * (showDesktopHomeLabels ? 1 : labelBlend) : 0,
         ], labelOffset + index * 4);
         link.style.setProperty('--orbit-x', left.toFixed(2) + 'px');
         link.style.setProperty('--orbit-y', top.toFixed(2) + 'px');
@@ -1165,6 +1356,8 @@
         link.style.zIndex = String(Math.round((16 - crownDepth) * 100));
       });
       iconOrder.sort((a, b) => figureDepth[a] - figureDepth[b]);
+      showFrontCategory?.(compactHome.matches && showLabels && selection === -1 && leadFocus < 0.01
+        ? iconOrder[0] : undefined, orbitAngle);
       advanceSurface(frame[0], frame[7], leadFocus);
       device.queue.writeBuffer(orbitBuffer, 0, orbit);
       device.queue.writeBuffer(surfaceBuffer, 0, displacement);
@@ -1209,17 +1402,28 @@
                 cameraFrame[8] -= (13.2 - discTop - targetDistance) * descentBlend;
               }
             }
+            if (!opening) {
+              // The menu sits the disc lower: a little on a wide screen, and on a phone with its centre
+              // a third of the way up from the bottom. It eases in as the disc lies down and gives way
+              // when a category opens.
+              const menuDrop = compactDeck.matches ? 0.35 : 0.12;
+              projection[2] -= menuDrop * (1 - descentBlend) * (1 - deckPose[0]);
+            }
             device.queue.writeBuffer(uniformBuffer, 0, cameraFrame);
-            if (showCategories && !openingHeld) placeCategories(cameraFrame);
+            // The desktop approach renders the artwork with the category layer hidden.
+            if (showCategories && !openingHeld && !(desktop.matches && approaching)) {
+              placeCategories(cameraFrame);
+            }
             device.queue.writeBuffer(uniformBuffer, frameUniformBytes, browserFrame);
           },
           draw_scene(layer, vertices, count, firstInstance) {
             pass.setBindGroup(0, groups.bindGroup);
+            const stripVertices = 4;
             if (layer === 0) {
               if (stage.dataset.entry === 'waiting') {
                 if (!motion.matches) {
                   pass.setPipeline(groups.mediaArt);
-                  pass.draw(6, grainsPerRing);
+                  pass.draw(stripVertices, grainsPerRing);
                 }
                 return;
               }
@@ -1228,53 +1432,52 @@
               if (media[1] > 0 && media[0] < artDuration) {
                 if (starActive) {
                   pass.setPipeline(groups.stars);
-                  pass.draw(6, starCount * 4);
+                  pass.draw(stripVertices, starCount * 4);
                 }
                 pass.setPipeline(groups.mediaArt);
-                pass.draw(6, grainsPerRing * (ringCount + trailRings));
+                pass.draw(stripVertices, grainsPerRing * (ringCount + trailRings));
                 if (sandActive) {
                   pass.setPipeline(groups.sand);
                   pass.setBindGroup(1, groups.sandRender);
-                  pass.draw(6, sandGrains);
+                  pass.draw(stripVertices, sandGrains);
                 }
                 if (webActive) {
                   pass.setPipeline(groups.web);
                   pass.setBindGroup(1, groups.webRender);
-                  pass.draw(6, webNodes + groups.webLinks * webLinkGrains);
+                  pass.draw(stripVertices, webNodes + groups.webLinks * webLinkGrains);
                 }
                 if (playActive) {
                   pass.setPipeline(groups.play);
                   pass.setBindGroup(1, groups.playRender);
-                  pass.draw(6, playSlots * 16);
+                  pass.draw(stripVertices, playSlots * 16);
                 }
                 if (restActive) {
                   pass.setPipeline(groups.rest);
-                  pass.draw(6, restGrains);
+                  pass.draw(stripVertices, restGrains);
                   pass.setPipeline(groups.code);
-                  pass.draw(6, codeGlyphs * 15);
+                  pass.draw(stripVertices, codeGlyphs * 15);
                 }
                 if (filmActive) {
                   pass.setPipeline(groups.film);
-                  pass.draw(6, filmGrains);
+                  pass.draw(stripVertices, filmGrains);
                 }
               }
               // The last line's grains and the signature's afterglow outlast the artwork.
               if (lineActive) {
                 pass.setPipeline(groups.lines);
                 pass.setBindGroup(1, groups.lineRender);
-                pass.draw(6, storyLineCount * lineSlots * lineCopies);
+                pass.draw(stripVertices, storyLineCount * lineSlots * lineCopies);
               }
               // The signature's afterglow outlasts the artwork, so it lingers under the words.
               if (wordActive) {
                 pass.setPipeline(groups.word);
                 pass.setBindGroup(1, groups.wordRender);
-                pass.draw(6, wordTargets * wordCopies);
+                pass.draw(stripVertices, wordTargets * wordCopies);
               }
               return;
             }
             if (holdingOpening() || approaching) return;
 
-            const stripVertices = 4;
             // Reflections already apply the disc's occlusion in world space.
             pass.setPipeline(groups.reflections);
             pass.draw(stripVertices, Math.floor(count / 4), 0, firstInstance / 4);
@@ -1304,8 +1507,14 @@
                   pass.draw(length, 1, start);
                 }
               }
-              pass.setPipeline(groups.carriers);
-              pass.draw(stripVertices, iconCount, 0, firstInstance + flowCount);
+              // Once every unselected sculpture resolves, its carrier grains are fully transparent.
+              // The shader also fades every carrier out at the fully open deck pose.
+              const carriersHidden = desktop.matches && (deckPose[0] === 1
+                || (cameraFrame[0] >= captionTime && expansion.every(value => value === 0)));
+              if (!carriersHidden) {
+                pass.setPipeline(groups.carriers);
+                pass.draw(stripVertices, iconCount, 0, firstInstance + flowCount);
+              }
             }
             pass.setPipeline(iconCount ? groups.flow : groups.icons);
             pass.draw(stripVertices, flowCount, 0, firstInstance);
@@ -1324,6 +1533,10 @@
       orbitMetadata[1] = (payloadCount - count) / (3 * categoryCount);
       seedRanges[0] = compiled.particle_count(0);
       iconCount = count - seedRanges[0];
+      const frontCategory = stage.querySelector('.stage-front-category');
+      if (frontCategory && showCategories) {
+        showFrontCategory = createFrontCategory(frontCategory, links, seeds, seedRanges[0], orbitMetadata[1]);
+      }
       const particleBuffer = device.createBuffer({
         size: seeds.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       });
@@ -1357,7 +1570,9 @@
       });
 
       const shader = device.createShaderModule({ code: program.shader });
-      const compilation = await shader.getCompilationInfo();
+      const projectImage = new Image();
+      projectImage.src = globalThis.resonanceProjectArt;
+      const [compilation] = await Promise.all([shader.getCompilationInfo(), projectImage.decode()]);
       const errors = compilation.messages.filter((item) => item.type === 'error');
       if (errors.length) throw new Error(errors.map((error) => error.message).join('\n'));
 
@@ -1377,9 +1592,6 @@
       });
       device.queue.copyExternalImageToTexture({ source: atlas }, { texture: labelTexture }, [atlas.width, atlas.height]);
       const labelSampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-      const projectImage = new Image();
-      projectImage.src = globalThis.resonanceProjectArt;
-      await projectImage.decode();
       const projectAtlas = device.createTexture({
         size: [projectImage.width, projectImage.height], format: 'rgba8unorm',
         usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
@@ -1414,20 +1626,6 @@
         });
       const particlePipeline = (vertex, fragment, target, depthWriteEnabled = false, depthCompare = 'less-equal') =>
         pipeline(vertex, fragment, target, depthWriteEnabled, depthCompare, [], {}, 'triangle-strip');
-      const [scene, reflections, iconDepth, icons, labels, iconOcclusion, carriers, flow, projectLinks, mediaArt] = await Promise.all([
-        pipeline('sceneVertex', 'sceneFragment', { format }, true),
-        particlePipeline('reflectedParticleVertex', 'particleFragment', additiveTarget, false, 'always'),
-        particlePipeline('iconDepthVertex', 'particleDepth', { format, writeMask: 0 }, true),
-        particlePipeline('particleVertex', showCategories ? 'iconColorFragment' : 'particleFragment', additiveTarget),
-        pipeline('labelVertex', 'labelFragment', overTarget, true),
-        pipeline('iconOcclusionVertex', 'iconOcclusionFragment', { format, writeMask: 0 }, true, 'less-equal',
-          [{ arrayStride: silhouetteStride * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }]),
-        particlePipeline('carrierVertex', 'particleFragment', additiveTarget),
-        particlePipeline('particleVertex', 'flowFragment', overTarget),
-        pipeline('projectConnectionVertex', 'particleFragment', additiveTarget),
-        pipeline('mediaArtVertex', 'particleFragment', additiveTarget, false, 'always', [],
-          { ringLeadSeconds, ringPassSeconds, grainsPerRing, ringCount }),
-      ]);
       const sandState = device.createBuffer({ size: sandGrains * 16, usage: GPUBufferUsage.STORAGE });
       const sandParams = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const sandRenderLayout = device.createBindGroupLayout({
@@ -1456,9 +1654,24 @@
         layout: device.createPipelineLayout({ bindGroupLayouts: [layout, ...layouts] }),
         vertex: { module: shader, entryPoint, constants },
         fragment: { module: shader, entryPoint: 'particleFragment', targets: [additiveTarget] },
+        primitive: { topology: 'triangle-strip' },
         depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
       });
-      const [sandStep, sand, webPipeline, playPipeline, restPipeline, codePipeline, starPipeline, filmPipeline, wordPipeline, linePipeline] = await Promise.all([
+      const [
+        scene, reflections, iconDepth, icons, labels, iconOcclusion, carriers, flow, projectLinks, mediaArt,
+        sandStep, sand, webPipeline, playPipeline, restPipeline, codePipeline, starPipeline, filmPipeline, wordPipeline, linePipeline,
+      ] = await Promise.all([
+        pipeline('sceneVertex', 'sceneFragment', { format }, true),
+        particlePipeline('reflectedParticleVertex', 'particleFragment', additiveTarget, false, 'always'),
+        particlePipeline('iconDepthVertex', 'particleDepth', { format, writeMask: 0 }, true),
+        particlePipeline('particleVertex', showCategories ? 'iconColorFragment' : 'particleFragment', additiveTarget),
+        pipeline('labelVertex', 'labelFragment', overTarget, true),
+        pipeline('iconOcclusionVertex', 'iconOcclusionFragment', { format, writeMask: 0 }, true, 'less-equal',
+          [{ arrayStride: silhouetteStride * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }]),
+        particlePipeline('carrierVertex', 'particleFragment', additiveTarget),
+        particlePipeline('particleVertex', 'flowFragment', overTarget),
+        pipeline('projectConnectionVertex', 'particleFragment', additiveTarget),
+        grainPipeline('mediaArtVertex', { ringLeadSeconds, ringPassSeconds, grainsPerRing, ringCount }),
         device.createComputePipelineAsync({
           layout: 'auto', compute: { module: shader, entryPoint: 'sandStep' },
         }),
@@ -1515,6 +1728,8 @@
       useFallback();
     });
 
+    let detailParked = false;
+
     function schedule() {
       if (!scheduled && !exited && visible && !document.hidden && !entrance.hidden) {
         scheduled = requestAnimationFrame(draw);
@@ -1531,7 +1746,8 @@
       const reduced = motion.matches;
       const waitingForEntry = holdingOpening();
       if (lastTimestamp === undefined || reduced) resetSurface();
-      const frameTime = lastTimestamp === undefined ? 0 : now - lastTimestamp;
+      const frameTime = lastTimestamp === undefined || detailParked ? 0 : now - lastTimestamp;
+      detailParked = false;
       if (!reduced && (waitingForEntry || elapsed >= introDuration) && frameTime > 0 && frameTime < 30) {
         schedule();
         return;
@@ -1699,7 +1915,13 @@
         stage.dispatchEvent(new CustomEvent('entrance:project-activate', { detail: { index } }));
       }
       if (!reduced) {
-        schedule();
+        // A fully opaque detail covers the whole desktop scene. Still finish moving
+        // the carousel when the detail opens or the reader changes projects.
+        detailParked = desktop.matches && detailDialog?.open
+          && detailDialog.hasAttribute('data-stage-covered') && detailSpread === 1
+          && deckAngle === deckTarget
+          && expansion.every((value, index) => value === Number(index === selection));
+        if (!detailParked) schedule();
       } else {
         lastTimestamp = undefined;
       }
@@ -1756,7 +1978,7 @@
       suppressDragClick = false;
       requestedProjectStep = undefined;
       if (stage.dataset.renderer !== 'webgpu' || !stage.hasAttribute('data-captions')
-          || event.target.closest('.mark-link, .stage-project-close, .stage-deck-index, .music-deck-controls, .project-detail')) return;
+          || event.target.closest('.mark-link, .stage-front-category, .stage-project-close, .stage-deck-index, .music-deck-controls, .project-detail')) return;
       const mode = selection === -1 ? 'orbit' : 'deck';
       if (mode === 'deck' && (!stage.hasAttribute('data-deck-ready') || deckItems.length < 2)) return;
       drag = {
@@ -1930,11 +2152,17 @@
       schedule();
     }).observe(stage);
     new MutationObserver(schedule).observe(entrance, { attributes: true, attributeFilter: ['hidden'] });
+    if (detailDialog) {
+      new MutationObserver(schedule).observe(detailDialog, {
+        attributes: true, attributeFilter: ['open', 'data-stage-covered'],
+      });
+    }
     window.addEventListener('hashchange', () => {
       if (location.hash) approaching = false;
     });
     motion.addEventListener('change', () => { lastTimestamp = undefined; schedule(); });
     desktop.addEventListener('change', schedule);
+    compactHome.addEventListener('change', schedule);
     document.addEventListener('visibilitychange', () => { lastTimestamp = undefined; schedule(); });
     // A slow device can finish preparing the pipeline after Enter was pressed.
     startEnteredScene();

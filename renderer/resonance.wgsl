@@ -1268,7 +1268,8 @@ fn ringForm(design: f32, shape: f32, shapeStart: f32, seed: vec2f, r: vec4f, orb
   return RingForm(plane, gridLift, depthSpread, echoLight * netLight * gridLight * filmLight);
 }
 
-@vertex fn mediaArtVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+@vertex fn mediaArtVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  let corner = stripCorner(vertex);
   // Slots past the fifth are the film rings that trail it: drawn as the fifth, on their own lanes.
   let slot = f32(index / grainsPerRing);
   let ring = min(slot, 4.0);
@@ -1281,6 +1282,7 @@ fn ringForm(design: f32, shape: f32, shapeStart: f32, seed: vec2f, r: vec4f, orb
   let exitDepth = focal * 0.94 / length(vec2f(ratio, 1.0)) - 0.04;
   let spacing = framingDepth - exitDepth;
   let time = frame.media.x;
+  if (ring > 0.0 && time <= 1.2) { return hiddenGrain(corner); }
   let lead = clamp(time / ringLeadSeconds, 0.0, 1.0);
   let planeDepth = select(mediaPlaneDepth(ring),
     mediaRushDepth(4.0 + trailGap[u32(trail)], trailRush[u32(trail)]), trail > 0.0);
@@ -1413,9 +1415,11 @@ fn plateAmplitude(p: vec2f, t: f32) -> f32 {
   sandState[index] = vec4f(position, velocity);
 }
 
-@vertex fn sandVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+@vertex fn sandVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  let corner = stripCorner(vertex);
   let state = sandView[index];
   let t = storyTime();
+  if (t <= -0.25) { return hiddenGrain(corner); }
   let key = f32(index);
   let grain = hash(vec2f(key % 409.0, floor(key / 409.0)) + vec2f(5.5, 2.2));
   let depth = mediaPlaneDepth(1.0) + 0.03 * (grain - 0.5);
@@ -1466,7 +1470,8 @@ fn webWall(point: vec2f) -> vec3f {
   return vec3f(flat.x / aspect(), flat.y, depth);
 }
 
-@vertex fn webVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+@vertex fn webVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  let corner = stripCorner(vertex);
   let t = storyTime();
   let homeDepth = mediaPlaneDepth(2.0);
   let hidden = hiddenGrain(corner);
@@ -1544,7 +1549,8 @@ fn playWall(point: vec2f) -> vec3f {
   return vec3f(flat.x / aspect(), flat.y, depth);
 }
 
-@vertex fn playVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+@vertex fn playVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  let corner = stripCorner(vertex);
   let homeDepth = mediaPlaneDepth(3.0);
   let hidden = hiddenGrain(corner);
   let cell = playView[index / 16u];
@@ -1591,7 +1597,8 @@ fn restWall(direction: vec2f, radius: f32) -> vec3f {
   return vec3f(flat.x / aspect(), flat.y, depth);
 }
 
-@vertex fn restVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+@vertex fn restVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  let corner = stripCorner(vertex);
   let t = storyTime();
   let key = f32(index);
   let seed = vec2f(key % 211.0, floor(key / 211.0)) + vec2f(17.3, 4.1);
@@ -1665,7 +1672,8 @@ fn codeRingDone(k: u32) -> f32 {
   return 12.2 + codeWriteSeconds * f32(done) / f32(total);
 }
 
-@vertex fn codeVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+@vertex fn codeVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  let corner = stripCorner(vertex);
   let t = storyTime();
   let hidden = hiddenGrain(corner);
   let glyph = index / 15u;
@@ -1726,7 +1734,8 @@ fn codeRingDone(k: u32) -> f32 {
 // chapters: dimmer through the fourth chapter's rest, with short streaks at the entry and finale.
 const starTint = vec3f(0.78, 0.84, 0.96);
 
-@vertex fn starVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+@vertex fn starVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  let corner = stripCorner(vertex);
   let t = storyTime();
   let hidden = hiddenGrain(corner);
   let star = f32(index / 4u);
@@ -1851,7 +1860,8 @@ fn filmImage(p: vec2f, frameIndex: f32) -> f32 {
   return f32((mask >> (row * 3u + column)) & 1u);
 }
 
-@vertex fn filmVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+@vertex fn filmVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  let corner = stripCorner(vertex);
   let t = storyTime();
   let hidden = hiddenGrain(corner);
   let show = smoothstep(16.0, 16.8, t) * (1.0 - smoothstep(19.4, 19.95, t));
@@ -1913,7 +1923,8 @@ const storyLines = 5u;
 const lineLag = array<f32, 5>(0.3, 0.45, 0.35, 0.2, 0.55);
 const lineSweep = array<f32, 5>(0.25, 0.75, 0.85, 1.15, 0.0);
 
-@vertex fn lineVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+@vertex fn lineVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  let corner = stripCorner(vertex);
   let t = openingTime();
   let hidden = hiddenGrain(corner);
   let goal = lineView[storyLines + index / lineCopies];
@@ -1962,7 +1973,8 @@ const lineSweep = array<f32, 5>(0.25, 0.75, 0.85, 1.15, 0.0);
 @group(1) @binding(5) var<storage, read> wordView: array<vec4f>; // Target in clip space, in use.
 override wordCopies: u32;
 
-@vertex fn wordVertex(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+@vertex fn wordVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  let corner = stripCorner(vertex);
   let t = storyTime();
   let hidden = hiddenGrain(corner);
   let goal = wordView[index / wordCopies];

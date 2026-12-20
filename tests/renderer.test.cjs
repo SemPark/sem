@@ -157,3 +157,50 @@ test('the overhead camera moves through an isometric angle to the original low v
   assert.deepEqual(cameraAt(2.46), [1.69, 7.4, 0.75, 3.7].map(Math.fround));
   assert.deepEqual(cameraAt(2.46), cameraAt(60));
 });
+
+test('the menu sets the disc lower, a third of the way up on a phone', () => {
+  const renderer = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(renderer, /const menuDrop = compactDeck\.matches \? 0\.35 : 0\.12;/);
+  assert.match(renderer, /projection\[2\] -= menuDrop \* \(1 - descentBlend\) \* \(1 - deckPose\[0\]\);/);
+});
+
+test('only the desktop home menu draws names over its icons', () => {
+  const renderer = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(renderer, /const showDesktopHomeLabels = desktop\.matches && selection === -1 && leadFocus < 0\.01;/);
+  assert.match(renderer, /showLabels && !link\.inert \? resolve \* \(showDesktopHomeLabels \? 1 : labelBlend\) : 0,/);
+  // The links keep their names for screen readers and the keyboard.
+  const html = readFileSync('index.html', 'utf8');
+  assert.match(html, /<a href="#music" data-stage-category="1"><span>Music<\/span><\/a>/);
+});
+
+test('on a phone the chosen category sits a third of the way down, above the lowered disc', () => {
+  const styles = readFileSync('styles.css', 'utf8');
+  assert.match(styles, /top: var\(--front-category-top, 35svh\);/);
+  assert.match(styles, /transform: translate\(-50%, var\(--front-category-shift, -50%\)\);/);
+  assert.match(styles, /--front-category-shift: 0;/);
+});
+
+
+
+test('the phone category icon is drawn flat, moving and bright like the icons on the disc', () => {
+  const renderer = readFileSync('renderer/renderer.js', 'utf8');
+  // A 2D canvas, not a GPU pass.
+  assert.match(renderer, /const context = preview\.getContext\('2d'\);/);
+  assert.doesNotMatch(renderer, /function drawFrontCategory/);
+  // Grains add up like the disc's additive grains, and the icon is drawn brighter.
+  assert.match(renderer, /glow\[pixel\] \+= opacity \/ 255;/);
+  assert.match(renderer, /0\.19 \* shimmer\) \* 1\.7;/);
+  // The same swing and leaping grains as the disc icons.
+  assert.match(renderer, /const fray = still \? 0 : shimmer \*\* 7 \* \(0\.028 \+ 0\.10 \* high \* high \* \(3 - 2 \* high\)\);/);
+  // Scrolling makes it lag and recoil.
+  assert.match(renderer, /const pull = 140 \* \(sway\.push - sway\.offset\) - 6 \* sway\.speed;/);
+  assert.match(renderer, /\? iconOrder\[0\] : undefined, orbitAngle\);/);
+});
+
+test('the phone guitar icon is drawn larger, across most of the width', () => {
+  const renderer = readFileSync('renderer/renderer.js', 'utf8');
+  const styles = readFileSync('styles.css', 'utf8');
+  assert.match(renderer, /const across = index === musicIndex \? 0\.92 : 0\.8;/);
+  assert.match(renderer, /button\.toggleAttribute\('data-wide', index === musicIndex\);/);
+  assert.match(styles, /\.stage-front-category\[data-wide\] \{ --front-category-width: min\(300px, 74vw\); \}/);
+});

@@ -191,6 +191,51 @@ html[data-custom-pointer] * { cursor: none; }
 .stage-navigation a:is(:hover, :focus-visible, [aria-current]) { color: #fff4dc; }
 .stage-navigation a:focus-visible { outline: 1px solid #e8ce98; outline-offset: 2px; }
 
+.stage-front-category { display: none; }
+@media (max-width: 640px) and (orientation: portrait), (pointer: coarse) {
+  .resonance-stage[data-renderer="webgpu"][data-captions]:not([data-preview]) .stage-front-category:not([hidden]) {
+    display: grid;
+    grid-auto-flow: var(--front-category-flow, row);
+    place-items: center;
+    gap: 5px;
+    position: absolute;
+    z-index: 240;
+    /* In portrait the chosen category sits centred about a third of the way down, so it and the
+       disc (its centre a third of the way up) share the height evenly instead of leaving a gap. */
+    top: var(--front-category-top, 35svh);
+    left: 50%;
+    transform: translate(-50%, var(--front-category-shift, -50%));
+    padding: var(--front-category-padding, 0 4px 6px);
+    border: 0;
+    background: transparent;
+    color: var(--entry-ink);
+    font: 450 var(--front-category-label-size, 15px)/1.2 system-ui, sans-serif;
+    text-shadow: 0 1px 6px #030303;
+    touch-action: manipulation;
+  }
+  .stage-front-category canvas {
+    /* The icon fills the middle 80%; the clear border lets leaping grains through without moving the label. */
+    display: block;
+    width: calc(var(--front-category-width, min(228px, 58vw, 31svh)) * 1.25);
+    height: auto;
+    margin-block: calc(var(--front-category-width, min(228px, 58vw, 31svh)) * -0.098);
+  }
+}
+@media (max-width: 640px) and (orientation: portrait) {
+  /* The guitar is long and thin, so the height limit never applies; it gets most of the width. */
+  .stage-front-category[data-wide] { --front-category-width: min(300px, 74vw); }
+}
+@media (orientation: landscape) and (pointer: coarse) {
+  .stage-front-category {
+    --front-category-top: max(10px, env(safe-area-inset-top) + 6px);
+    --front-category-shift: 0;
+    --front-category-width: min(95px, 24svh);
+    --front-category-flow: column;
+    --front-category-padding: 0 4px;
+    --front-category-label-size: 13px;
+  }
+}
+
 .shell { width: min(1060px, calc(100% - clamp(34px, 9vw, 120px))); margin-inline: auto; }
 .collection-header { padding: clamp(28px, 6vw, 78px) 0 25px; }
 .collection-home { display: inline-flex; align-items: center; gap: 12px; color: var(--quiet); font-size: 14px; min-height: 44px; }
@@ -1347,7 +1392,8 @@ video.project-detail-cover,
   margin: 0;
   opacity: 0;
   filter: blur(10px);
-  transition: opacity 1.6s ease, filter 1.6s ease;
+  /* Leaving: gone in 1.2 s, before the sand falls onto the disc. */
+  transition: opacity 1.2s ease, filter 1.2s ease;
 }
 .stage-story-name {
   color: #efe2c4;
@@ -1369,7 +1415,7 @@ video.project-detail-cover,
   filter: blur(0);
 }
 .stage-story-signature.is-active .stage-story-name { transition-delay: .5s; transition-duration: .8s; }
-.stage-story-signature.is-active .stage-story-reach { transition-delay: 1.4s; }
+.stage-story-signature.is-active .stage-story-reach { transition-delay: .9s; transition-duration: 1.2s; }
 /* On a narrow screen a long line breaks in two so it stays on the disc. */
 @media (max-width: 600px) {
   .stage-story-line { max-width: min(48vw, 8em); white-space: normal; text-wrap: balance; }
