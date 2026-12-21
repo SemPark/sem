@@ -746,6 +746,7 @@ let lastEntranceLink;
 let previewIndex = -1;
 
 function finishEntry(destination) {
+  if (destination !== 'entered') stopIntroMusic();
   stage.dataset.entry = destination;
   opening.inert = true;
   stageNavigation.inert = false;
@@ -753,7 +754,44 @@ function finishEntry(destination) {
 }
 
 const enterButton = opening.querySelector('.stage-entry-enter');
+const introMusic = stage.querySelector('.stage-intro-music');
+const soundButton = stage.querySelector('.stage-sound');
+let introSound = true;
 let entryQueued = false;
+
+function setIntroSound(enabled) {
+  introSound = enabled;
+  soundButton.setAttribute('aria-pressed', String(enabled));
+  soundButton.textContent = enabled ? 'Sound on' : 'Sound off';
+}
+
+function playIntroMusic() {
+  if (!introSound || soundButton.hidden) return;
+  if (!introMusic.hasAttribute('src')) introMusic.src = introMusic.dataset.src;
+  introMusic.play().catch((error) => {
+    if (error.name !== 'AbortError') setIntroSound(false);
+  });
+}
+
+function stopIntroMusic() {
+  introMusic.pause();
+  if (introMusic.hasAttribute('src')) introMusic.currentTime = 0;
+  soundButton.hidden = true;
+}
+
+soundButton.addEventListener('pointerdown', (event) => event.stopPropagation());
+soundButton.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setIntroSound(!introSound);
+  if (!introSound) introMusic.pause();
+  // An Enter click may still be waiting for the renderer.
+  else if (stage.dataset.entry !== 'waiting' || entryQueued) playIntroMusic();
+});
+introMusic.addEventListener('ended', stopIntroMusic);
+introMusic.addEventListener('error', () => setIntroSound(false));
+window.addEventListener('pagehide', () => {
+  if (introMusic.hasAttribute('src')) stopIntroMusic();
+});
 
 function waitForRenderer() {
   if (stage.dataset.renderer !== 'pending') return;
@@ -769,6 +807,8 @@ function waitForRenderer() {
 
 async function enterPortfolio() {
   if (stage.dataset.entry !== 'waiting' || entryQueued) return;
+  // Request playback within the Enter gesture, before waiting for the renderer.
+  playIntroMusic();
   if (stage.dataset.renderer === 'pending') {
     entryQueued = true;
     enterButton.disabled = true;
@@ -798,6 +838,7 @@ stage.querySelectorAll('.stage-entry-skip').forEach((button) => {
 });
 
 function showPreview(index, restoreFocus = false) {
+  if (index !== -1) stopIntroMusic();
   const previous = previewIndex;
   previewIndex = index;
   const music = stageLinks[index]?.hash === '#music';
@@ -883,8 +924,9 @@ function showCategory(index, focus = false) {
   entrance.hidden = index !== -1;
   works.hidden = index === -1;
   footer.hidden = index === -1;
-  if (index !== -1 && (stage.dataset.entry === 'waiting' || stage.dataset.entry === 'entering')) {
-    finishEntry('bypassed');
+  if (index !== -1) {
+    if (stage.dataset.entry === 'waiting' || stage.dataset.entry === 'entering') finishEntry('bypassed');
+    else stopIntroMusic();
   }
   if (detail.open) detail.close();
   if (index !== -1 && previewIndex !== -1) showPreview(-1);

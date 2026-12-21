@@ -1452,6 +1452,12 @@ video.project-detail-cover,
 .stage-language {
   position: absolute;
   inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) auto auto;
+}
+.stage-sound {
+  position: absolute;
+  inset: max(12px, env(safe-area-inset-top)) calc(max(12px, env(safe-area-inset-right)) + 68px) auto auto;
+}
+.stage-language, .stage-sound {
   z-index: 6;
   display: inline-flex;
   align-items: center;
@@ -1468,8 +1474,8 @@ video.project-detail-cover,
   cursor: pointer;
 }
 .stage-language svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.3; }
-.stage-language:is(:hover, :focus-visible) { color: var(--gold); }
-.stage-language:focus-visible { outline: 1px solid currentColor; outline-offset: -3px; }
+:is(.stage-language, .stage-sound):is(:hover, :focus-visible) { color: var(--gold); }
+:is(.stage-language, .stage-sound):focus-visible { outline: 1px solid currentColor; outline-offset: -3px; }
 @media (prefers-reduced-motion: no-preference) {
   .resonance-stage:is([data-entry="entering"], [data-entry="entered"]):not([data-intro-complete]) .stage-intro-skip {
     visibility: visible;
