@@ -1,4 +1,6 @@
 (() => {
+  // Keep the short visual cues audible beside At First Light without raising the music.
+  const cueGain = 2.65;
   let context;
   let output;
   let noise;
@@ -12,11 +14,11 @@
       if (!context) {
         context = new Audio();
         output = context.createGain();
-        output.gain.value = 0.40;
+        output.gain.value = cueGain;
         output.connect(context.destination);
       }
       enabled = true;
-      output.gain.setTargetAtTime(0.40, context.currentTime, 0.015);
+      output.gain.setTargetAtTime(cueGain, context.currentTime, 0.015);
       if (context.state !== 'running') context.resume().catch(() => {});
     } catch {
       enabled = false;
@@ -67,11 +69,19 @@
     shape(source, filter, start, duration, level, attack);
   }
 
-  function hum(start, duration, from, to, level, attack = 0.18) {
+  function sine(start, duration, from, to, level, attack) {
     const tone = context.createOscillator();
     tone.frequency.setValueAtTime(from, start);
     tone.frequency.exponentialRampToValueAtTime(to, start + duration);
     shape(tone, tone, start, duration, level, attack);
+  }
+
+  function hum(start, duration, from, to, level, attack = 0.18) {
+    sine(start, duration, from, to, level, attack);
+    // A little upper resonance makes the lowest cues carry on phone speakers.
+    if (Math.max(from, to) < 220) {
+      sine(start, duration * 0.78, from * 3, to * 3, level * 0.23, attack);
+    }
   }
 
   const cues = {
@@ -80,11 +90,11 @@
       hum(at, 1.20, 92, 139, 0.047, 0.39);
     },
     sand(at) {
-      air(at, 1.48, 1300, 430, 0.084);
+      air(at, 1.48, 1300, 430, 0.132);
     },
     network(at) {
-      hum(at, 0.50, 296, 278, 0.030);
-      hum(at + 0.22, 0.69, 402, 368, 0.026, 0.22);
+      hum(at, 0.50, 296, 278, 0.041);
+      hum(at + 0.22, 0.69, 402, 368, 0.035, 0.22);
     },
     play(at) {
       hum(at, 0.43, 148, 118, 0.048);
@@ -95,16 +105,17 @@
       hum(at + 0.12, 0.83, 116, 105, 0.030);
     },
     film(at) {
-      air(at, 0.23, 1270, 640, 0.076, 0.12);
-      air(at + 0.24, 0.66, 1080, 475, 0.060, 0.15);
+      air(at, 0.23, 1270, 640, 0.128, 0.12);
+      air(at + 0.24, 0.66, 1080, 475, 0.096, 0.15);
+      sine(at + 0.24, 0.36, 312, 249, 0.014, 0.12);
     },
     signature(at) {
-      hum(at, 1.74, 138, 138, 0.057, 0.44);
+      hum(at, 1.74, 138, 138, 0.048, 0.44);
       hum(at + 0.22, 1.55, 207, 207, 0.020, 0.37);
     },
     fall(at) {
-      air(at, 1.91, 1180, 290, 0.139, 0.22);
-      hum(at + 0.46, 1.27, 106, 65, 0.069, 0.28);
+      air(at, 1.91, 1180, 290, 0.119, 0.22);
+      hum(at + 0.46, 1.27, 106, 65, 0.060, 0.28);
     },
     settle(at) {
       air(at, 1.09, 384, 210, 0.054);
