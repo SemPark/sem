@@ -164,13 +164,14 @@ test('the menu sets the disc lower, a third of the way up on a phone', () => {
   assert.match(renderer, /projection\[2\] -= menuDrop \* \(1 - descentBlend\) \* \(1 - deckPose\[0\]\);/);
 });
 
-test('only the desktop home menu draws names over its icons', () => {
+test('desktop home wordmarks follow the orbit and retain accessible category links', () => {
   const renderer = readFileSync('renderer/renderer.js', 'utf8');
   assert.match(renderer, /const showDesktopHomeLabels = desktop\.matches && selection === -1 && leadFocus < 0\.01;/);
-  assert.match(renderer, /showLabels && !link\.inert \? resolve \* \(showDesktopHomeLabels \? 1 : labelBlend\) : 0,/);
-  // The links keep their names for screen readers and the keyboard.
+  assert.match(renderer, /const showOrbitNames = showDesktopHomeLabels && showLabels && !compactHome\.matches/);
+  assert.match(renderer, /const front = iconOrder\[0\];/);
+  assert.match(renderer, /showLabels && !link\.inert \? resolve \* \(showDesktopHomeLabels && !showOrbitNames \? 1 : labelBlend\) : 0,/);
   const html = readFileSync('index.html', 'utf8');
-  assert.match(html, /<a href="#music" data-stage-category="1"><span>Music<\/span><\/a>/);
+  assert.match(html, /<a href="#music" data-stage-category="1"><span><span class="stage-orbit-name">Music<\/span><\/span><\/a>/);
 });
 
 test('on a phone the chosen category sits a third of the way down, above the lowered disc', () => {
@@ -215,7 +216,7 @@ test('the phone globe icon lifts its bright land', () => {
   const renderer = readFileSync('renderer/renderer.js', 'utf8');
   assert.match(renderer, /const land = globe \? Math\.min\(1, Math\.max\(0, \(tone - 0\.45\) \/ 0\.4\)\) : 0;/);
   assert.match(renderer, /\* gain \* \(1 \+ 0\.8 \* land \* land \* \(3 - 2 \* land\)\);/);
-  assert.match(renderer, /dot\(pixel - across, level \* 0\.7 \* land\);/);
+  assert.match(renderer, /splat\(pixel - across, level \* 0\.7 \* land\);/);
 });
 
 test('the home menu opens with Websites in front', () => {
@@ -259,4 +260,129 @@ test('the first icon gathers on a surface twice as wide, fading in an oval, neve
   assert.match(source, /const oval = Math\.hypot\(drawX \/ across \* 2 - 1, drawY \/ down \* 2 - 1\);/);
   assert.match(source, /wide\.element\.remove\(\);/);
   assert.doesNotMatch(source, /edge \/ 48/);
+});
+
+test('every big icon keeps its shape and lights up under a finger', () => {
+  const source = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(source, /const live = !still;/);
+  assert.match(source, /const reached = live && touch\.strength > 0\.01 \? touch\.strength : 0;/);
+});
+
+test('the icons on the disc carry no lines or round stars, and answer the pointer with light alone', () => {
+  const source = readFileSync('renderer/renderer.js', 'utf8');
+  const shader = readFileSync('renderer/resonance.wgsl', 'utf8');
+  // Icons never swell or bulge.
+  assert.doesNotMatch(shader, /globeSwell/);
+  assert.doesNotMatch(source, /breathe\(/);
+  assert.doesNotMatch(source, /iconNet|netEdges|globeNet|iconStar/);
+  assert.doesNotMatch(shader, /netEdges|iconNetVertex|iconStar/);
+  assert.match(source, /new Float32Array\(mediaOffset \+ 16\)/);
+  assert.match(shader, /globeTouch: vec4f,[^\n]*\n\}/);
+});
+
+test('light wanders over the icons in both places', () => {
+  const source = readFileSync('renderer/renderer.js', 'utf8');
+  const shader = readFileSync('renderer/resonance.wgsl', 'utf8');
+  // Both places share one path for the wandering light.
+  assert.match(source, /0\.68 \* Math\.sin\(moment \* 0\.9\), sweepY = 0\.55 \* Math\.sin\(moment \* 1\.27 \+ 1\)/);
+  assert.match(shader, /0\.68 \* sin\(t \* 0\.9\);\n  let up = 0\.55 \* sin\(t \* 1\.27 \+ 1\.0\)/);
+});
+
+test('falling grains land in a bed of silk that keeps flowing in an open category', () => {
+  assert.match(readFileSync('renderer/renderer.js', 'utf8'), /pass\.draw\(420 \* 56 \* 6\);/);
+  const shader = readFileSync('renderer/resonance.wgsl', 'utf8');
+  assert.match(shader, /const silkAround = 420u;\nconst silkOut = 56u;/);
+  assert.match(shader, /return smoothstep\(5\.2, 7\.6, t\) \* mix\(1\.0, 0\.8, frame\.deckPose\.x\);/);
+  assert.match(shader, /if \(p\.y <= 0\.04 \|\| onFloor \|\| intensity <= 0\.0\) \{ return hidden; \}/);
+});
+
+test('the outline of the disc is shaded per sample so it does not step', () => {
+  const shader = readFileSync('renderer/resonance.wgsl', 'utf8');
+  const source = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(shader, /@location\(0\) @interpolate\(linear, sample\) plane: vec2f/);
+  assert.match(shader, /const edgeSegments = 256u;/);
+  assert.match(source, /pass\.setPipeline\(groups\.sceneEdge\);\n\s+pass\.draw\(\(2 \* 256 \+ 2\) \* 6\);/);
+});
+
+test('the opening draws its grains brighter than the disc scene does', () => {
+  const shader = readFileSync('renderer/resonance.wgsl', 'utf8');
+  const source = readFileSync('renderer/renderer.js', 'utf8');
+  assert.match(shader, /fn openingFragment[^}]+let light = 2\.1 \* glow \/ \(1\.0 \+ 0\.35 \* glow\);/);
+  const pipeline = source.slice(source.indexOf('const grainPipeline ='), source.indexOf("'always'", source.indexOf('const grainPipeline =')));
+  assert.match(pipeline, /entryPoint: 'openingFragment'/);
+});
+
+test('the missing face on the controller gets grains and the count stays the same', async () => {
+  const { instance } = await WebAssembly.instantiate(readFileSync('renderer/resonance.wasm'), {
+    gpu: { upload_frame() {}, draw_scene() {} },
+  });
+  const scene = instance.exports;
+  const seeds = new Float32Array(scene.memory.buffer, scene.particles(1), scene.particle_data_count(1) * 4);
+  const inFace = () => {
+    let found = 0, controller = 0;
+    for (let o = 0; o < seeds.length; o += 4) {
+      if (Math.floor(seeds[o + 3]) !== 6) continue;
+      controller++;
+      const [x, y, z] = seeds.subarray(o, o + 3);
+      if (z > 0.09 && x > 0.6 && x < 0.65 && y > 0.18 && y < 0.3) found++;
+    }
+    return [found, controller];
+  };
+  const source = readFileSync('renderer/renderer.js', 'utf8');
+  const start = source.indexOf('  function fillController(');
+  const fill = require('node:vm').runInThisContext(`(${source.slice(start, source.indexOf('  function createFrontCategory(')).trim()})`);
+  const [before, grains] = inFace();
+  fill(seeds);
+  const [after, same] = inFace();
+  assert.equal(same, grains);
+  assert.ok(before < 5 && after > 60, `${before} -> ${after}`);
+});
+
+test('the large front icon uses the same two golds as the icons on the disc', () => {
+  const read = (file) => require('node:fs').readFileSync(file, 'utf8');
+  const shader = read('renderer/resonance.wgsl');
+  const renderer = read('renderer/renderer.js');
+  for (const [name, copy] of [['gold', 'deep'], ['paleGold', 'light']]) {
+    const [, red, ...rest] = shader.match(new RegExp(`const ${name} = vec3f\\(([\\d.]+), ([\\d.]+), ([\\d.]+)\\);`));
+    const copied = renderer.match(new RegExp(`const ${copy} = \\[([\\d.]+), ([\\d.]+)\\];`)).slice(1);
+    assert.equal(Number(red), 1);
+    assert.deepEqual(copied.map(Number), rest.map(Number));
+  }
+});
+
+test('icon grains neither blink behind their neighbours nor jump between pixels', () => {
+  const read = (file) => require('node:fs').readFileSync(file, 'utf8');
+  const shader = read('renderer/resonance.wgsl');
+  // The depth pass stands behind the face, so grains of one face never hide each other.
+  assert.match(shader, /if \(depthOnly\) \{[^}]*?depth = renderDepth\(project\(p \+ away \* iconHideDepth \* iconScale\)\.z\);/);
+  assert.ok(Number(shader.match(/const iconHideDepth = ([\d.]+);/)[1]) >= 0.04);
+  assert.match(shader, /let share = clamp\(iconSpread \* square\(half \/ pixels\), iconLeast, 1\.0\);/);
+  // Packed grains are thinned to a fixed subset, so the GPU does not paint every layer.
+  assert.match(shader, /let kept = mix\(1\.0, min\(1\.0, iconKeep \* share\), solid\);/);
+  // The phone's large icon spreads each grain over the pixels it touches.
+  assert.doesNotMatch(read('renderer/renderer.js'), /Math\.round\(drawX\)/);
+});
+
+test('the icons on the disc are developed like the large front icon', () => {
+  const read = (file) => require('node:fs').readFileSync(file, 'utf8');
+  const shader = read('renderer/resonance.wgsl');
+  const renderer = read('renderer/renderer.js');
+  // Each pixel keeps its brightest grain, so the dense pickguard of the guitar never piles up to white.
+  assert.match(renderer, /showCategories \? brightestTarget : additiveTarget/);
+  assert.match(renderer, /const brightest = \{ operation: 'max'/);
+  // Light past full pales toward the same warm white as the front icon, not to pure white.
+  const front = renderer.match(/const full = \[([\d.]+), ([\d.]+)\];/).slice(1).map(Number);
+  const disc = shader.match(/const iconFull = vec3f\(1\.0, ([\d.]+), ([\d.]+)\);/).slice(1).map(Number);
+  assert.deepEqual(disc, front);
+  assert.match(shader, /let past = clamp\(\(light - 1\.0\) \* 0\.6, 0\.0, 1\.0\);/);
+  // Flat icons are not shaded by facing, as on the front icon; the globe still is.
+  assert.match(shader, /let front = select\(1\.0, smoothstep\(-0\.10, 0\.14, facing\), category == 1u\);/);
+});
+
+test('a dark veil keeps the disc from showing grey through the icons', () => {
+  const read = (file) => require('node:fs').readFileSync(file, 'utf8');
+  assert.match(read('renderer/resonance.wgsl'), /@fragment fn iconVeilFragment\(\)/);
+  // Under the grains when icons are drawn one by one, and under all of them while one opens.
+  assert.match(read('renderer/renderer.js'), /drawVeil\(index\);\s+pass\.setPipeline\(groups\.icons\);/);
+  assert.match(read('renderer/renderer.js'), /iconOrder\.forEach\(drawVeil\);/);
 });

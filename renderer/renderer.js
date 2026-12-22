@@ -17,6 +17,31 @@
 
   const holdingOpening = () => stage.dataset.entry === 'waiting' || stage.dataset.entry === 'entering';
 
+  // The controller model lacks one face, on the front of its right grip, so no grains fall there. A share
+  // of the grains from its hidden back moves onto that face, with the finish of the grains beside it.
+  function fillController(seeds) {
+    const [a, b, c] = [[0.5309, 0.1839, 0.0982], [0.68, 0.1608, 0.0987], [0.6569, 0.4395, 0.1311]];
+    const back = [], beside = [];
+    let total = 0;
+    for (let o = 0; o < seeds.length; o += 4) {
+      if (Math.floor(seeds[o + 3]) !== 6) continue;
+      total++;
+      const x = seeds[o], y = seeds[o + 1], z = seeds[o + 2];
+      if (z < -0.13 && Math.abs(x) < 0.45) back.push(o);
+      if (z > 0.09 && x > 0.4 && x < 0.6 && y > 0.2 && y < 0.5) beside.push(seeds[o + 3]);
+    }
+    const moved = Math.min(back.length, Math.round(total * 0.0058));
+    if (!beside.length) return;
+    for (let i = 0; i < moved; i++) {
+      const o = back[Math.floor(i * back.length / moved)];
+      // An even scatter over the triangle.
+      let u = (i * 0.7548776662 + 0.5) % 1, v = (i * 0.5698402910 + 0.5) % 1;
+      if (u + v > 1) { u = 1 - u; v = 1 - v; }
+      for (let axis = 0; axis < 3; axis++) seeds[o + axis] = a[axis] + u * (b[axis] - a[axis]) + v * (c[axis] - a[axis]);
+      seeds[o + 3] = beside[i % beside.length];
+    }
+  }
+
   function createFrontCategory(button, links, seeds, firstIcon, grainsPerIcon) {
     const preview = button.querySelector('canvas');
     const label = button.querySelector('span');
@@ -25,6 +50,7 @@
     const { width, height } = preview;
     const images = [];
     let current;
+    let chosen = -Infinity; // When the current icon was chosen.
     let pressed;
 
     // Grains are drawn into a surface: the icon's own canvas, or while the first icon gathers, a
@@ -34,6 +60,7 @@
       element, context: drawing, width: element.width, height: element.height,
       image: drawing.createImageData(element.width, element.height),
       glow: new Float32Array(element.width * element.height),
+      pale: new Float32Array(element.width * element.height),
     });
     const own = surface(preview, context);
     let wide;
@@ -53,6 +80,9 @@
       a += d; b += d; c += d;
       return (((a + b) * c) % 1 + 1) % 1;
     };
+
+    // A finger on the globe: where it is on the icon's canvas and how strongly it still shows.
+    const touch = { x: 0, y: 0, down: false, strength: 0 };
 
     // The icon's grains in its own space, the canvas fit, and each grain's tone and phase.
     function prepare(index) {
@@ -83,27 +113,36 @@
       // Half the guitar's grains are bright (pickguard and pickups) and it is drawn larger, so it is
       // dimmed to sit level with the app icon.
       const gain = index === musicIndex ? 0.6 : 1;
-      return { grains, yaw, globe: index === 1, scale, gain, centerX: (right + left) / 2, centerY: (bottom + top) / 2 };
+      return { grains, yaw, globe: index === 1, scale, gain, centerX: (right + left) / 2, centerY: (bottom + top) / 2, radius: (bottom - top) / 2,
+        index, halfWidth: (right - left) / 2 };
     }
 
-    function dot(pixel, opacity) {
+    function dot(pixel, opacity, tone) {
       if (pixel < 0 || pixel >= target.glow.length) return;
       // Grains add up where they overlap, like the additive grains on the disc.
       target.glow[pixel] += opacity / 255;
+      target.pale[pixel] += opacity / 255 * tone;
     }
 
-    // Gold where light is thin; where it piles up past full it whitens, as on the disc icons.
+    // The same two colours as the icons on the disc (gold and paleGold in resonance.wgsl), mixed by
+    // each grain's tone as solidMaterial does. Where light piles up past full it pales a little.
+    const deep = [0.52, 0.24];
+    const light = [0.80, 0.60];
+    const full = [0.86, 0.71]; // iconFull in resonance.wgsl.
     function develop() {
-      const { glow, image, context } = target;
+      const { glow, pale, image, context } = target;
       const data = image.data;
       for (let pixel = 0; pixel < glow.length; pixel++) {
         const value = glow[pixel];
         const offset = pixel * 4;
         if (value <= 0) { data[offset + 3] = 0; continue; }
         const white = Math.min(1, Math.max(0, value - 1) * 0.6);
-        data[offset] = 251 + 4 * white;
-        data[offset + 1] = 219 + 30 * white;
-        data[offset + 2] = 160 + 74 * white;
+        data[offset] = 255;
+        const tone = pale[pixel] / value;
+        for (let channel = 0; channel < 2; channel++) {
+          const tint = deep[channel] + (light[channel] - deep[channel]) * tone;
+          data[offset + 1 + channel] = 255 * (tint + (full[channel] - tint) * white);
+        }
         data[offset + 3] = Math.min(255, value * 255);
       }
       context.putImageData(image, 0, 0);
@@ -142,6 +181,7 @@
       }
       target = wide ?? own;
       target.glow.fill(0);
+      target.pale.fill(0);
       paint(icon, time, gathered);
       develop();
     }
@@ -161,7 +201,27 @@
       const clock = time * 0.24;
       const cosine = Math.cos(yaw), sine = Math.sin(yaw);
       const pitchCos = Math.cos(0.15), pitchSin = Math.sin(0.15);
-      const { grains, scale, centerX, centerY, globe, gain } = icon;
+      const { grains, scale, centerX, centerY, globe, gain, radius, halfWidth } = icon;
+      const live = !still;
+      const touchX = touch.x + (across - width) / 2, touchY = touch.y + (down - height) / 2;
+      const reached = live && touch.strength > 0.01 ? touch.strength : 0;
+      // The wandering light over the side facing the viewer, as iconSweep in resonance.wgsl.
+      const moment = time + 5.3 * (icon.index - 1);
+      const sweepX = 0.68 * Math.sin(moment * 0.9), sweepY = 0.55 * Math.sin(moment * 1.27 + 1);
+      const sweepZ = Math.sqrt(1 - sweepX * sweepX - sweepY * sweepY);
+      const settled = live ? Math.min(1, Math.max(0, (Math.min(gathered, time - chosen) - 0.5) / 1.2)) : 0;
+      // A direction on the globe: right, up and toward the viewer. The other icons are nearly flat, so
+      // there it is a spot that crosses their face.
+      const sweep = (x, y, z) => {
+        const near = Math.min(1, Math.max(0, globe ? (x * sweepX + y * sweepY + z * sweepZ - 0.62) / 0.38
+          : 1 - Math.hypot((x * radius) / halfWidth - sweepX, y - sweepY) / 0.85));
+        return near * near * (3 - 2 * near);
+      };
+      // How near a canvas point is to the finger, 0 to 1.
+      const near = (x, y) => {
+        const span = ((x - touchX) ** 2 + (y - touchY) ** 2) / 12100;
+        return span >= 1 ? 0 : reached * (1 - span) ** 2;
+      };
       for (let i = 0; i < grainsPerIcon; i++) {
         const o = i * 5;
         const phase = grains[o + 4];
@@ -171,10 +231,11 @@
         const high = Math.min(1, Math.max(0, (phase - 0.83) / 0.17));
         const fray = still ? 0 : shimmer ** 7 * (0.028 + 0.10 * high * high * (3 - 2 * high));
         const localX = grains[o] - fray;
+        const localY = grains[o + 1];
         const localZ = grains[o + 2] + fray * breathing;
         const x = localX * cosine - localZ * sine;
         const depth = localX * sine + localZ * cosine;
-        const y = -(grains[o + 1] + fray * 0.68) * pitchCos + depth * pitchSin;
+        const y = -(localY + fray * 0.68) * pitchCos + depth * pitchSin;
         const px = across / 2 + (x - centerX) * scale + shift * (1 + 0.25 * y);
         const py = down / 2 + (y - centerY) * scale;
         const facing = globe ? Math.max(0, Math.min(1, (depth + 0.025) * 9)) : 1;
@@ -183,8 +244,20 @@
         const tone = grains[o + 3];
         // The globe's land (its bright map values) is lifted so the continents stand out.
         const land = globe ? Math.min(1, Math.max(0, (tone - 0.45) / 0.4)) : 0;
-        let level = (44 + 203 * tone) * facing * light * gain * (1 + 0.8 * land * land * (3 - 2 * land));
+        // Dark parts are lifted too, the sea most, so the whole shape reads, still under its light.
+        const sea = globe ? 110 * (1 - land) : 84 * (1 - tone);
+        let level = (44 + 203 * tone + sea) * facing * light * gain * (1 + 0.8 * land * land * (3 - 2 * land));
         let drawX = px, drawY = py;
+        if (settled > 0) {
+          // A few grains at a time flash, each to its own beat, and the wandering light passes over them.
+          const twinkle = Math.max(0, Math.sin(time * (1.3 + 2.2 * ((phase * 17) % 1)) + phase * 90)) ** 40;
+          level *= 1 + settled * (4.5 * twinkle + 1.1 * sweep((x - centerX) / radius, (centerY - y) / radius, depth / radius));
+        }
+        if (reached > 0) {
+          // Grains under the finger light up; the shape itself never moves.
+          const lit = near(px, py);
+          level *= 1 + 3 * lit;
+        }
         // Each grain is let go at its own moment, swirls in from a wide scattered ring and lights as
         // it lands. On the wide surface grains dim toward an oval, so no box edge ever shows.
         if (gathered < gatherSeconds + gatherSpread) {
@@ -200,15 +273,24 @@
           if (oval >= 1) continue;
           level *= Math.min(1, (1 - oval) / 0.3);
         }
-        const pixel = Math.round(drawY) * across + Math.round(drawX);
-        dot(pixel, level);
-        dot(pixel + 1, level * 0.7);
-        dot(pixel + across, level * 0.7);
+        // Shared between the four nearest pixels, so a grain glides instead of jumping a pixel at a time.
+        const column = Math.floor(drawX), line = Math.floor(drawY);
+        const pixel = line * across + column;
+        const right = drawX - column, below = drawY - line;
+        const splat = (at, amount) => {
+          dot(at, amount * (1 - right) * (1 - below), tone);
+          dot(at + 1, amount * right * (1 - below), tone);
+          dot(at + across, amount * (1 - right) * below, tone);
+          dot(at + across + 1, amount * right * below, tone);
+        };
+        splat(pixel, level);
+        splat(pixel + 1, level * 0.7);
+        splat(pixel + across, level * 0.7);
         if (land > 0) {
           // Land grains are already at full light, so they read brighter by covering more.
-          dot(pixel - 1, level * 0.7 * land);
-          dot(pixel - across, level * 0.7 * land);
-          dot(pixel + across + 1, level * 0.5 * land);
+          splat(pixel - 1, level * 0.7 * land);
+          splat(pixel - across, level * 0.7 * land);
+          splat(pixel + across + 1, level * 0.5 * land);
         }
       }
     }
@@ -221,6 +303,15 @@
       const pull = 140 * (sway.push - sway.offset) - 6 * sway.speed;
       sway.speed += pull * delta;
       sway.offset += sway.speed * delta;
+      // The finger's light comes up at once and lingers after it lifts.
+      touch.strength += ((touch.down ? 1 : 0) - touch.strength) * (1 - Math.exp(-delta * (touch.down ? 14 : 2.6)));
+    }
+
+    function follow(event) {
+      const box = preview.getBoundingClientRect();
+      if (!box.width) return;
+      touch.x = (event.clientX - box.left) / box.width * width;
+      touch.y = (event.clientY - box.top) / box.height * height;
     }
 
     function animate(now) {
@@ -231,8 +322,10 @@
       if (!motion.matches) frameRequest = requestAnimationFrame(animate);
     }
 
-    button.addEventListener('pointerdown', () => { pressed = current; });
+    button.addEventListener('pointerdown', (event) => { pressed = current; touch.down = true; follow(event); });
     button.addEventListener('pointercancel', () => { pressed = undefined; });
+    addEventListener('pointermove', (event) => { if (touch.down) follow(event); }, { passive: true });
+    for (const ending of ['pointerup', 'pointercancel']) addEventListener(ending, () => { touch.down = false; });
     button.addEventListener('click', (event) => {
       event.stopPropagation();
       const index = event.detail > 0 ? pressed ?? current : current;
@@ -258,6 +351,7 @@
       const first = !arrival.shown && index !== undefined;
       if (first) { arrival.shown = true; arrival.time = now; }
       current = index;
+      chosen = now;
       button.hidden = index === undefined;
       if (button.hidden) return;
       button.toggleAttribute('data-wide', index === musicIndex);
@@ -293,13 +387,14 @@
       return;
     }
     const format = navigator.gpu.getPreferredCanvasFormat();
+    const sampleCount = 4;
     const nav = entrance.querySelector('.stage-navigation:not([hidden])');
     const links = nav ? [...nav.querySelectorAll('[data-stage-category]')] : [];
     const showCategories = Number(links.length > 0);
     const frameUniformBytes = 48; // Wasm's frame fields, followed by the browser's lens fit.
     const maxDeckProjects = 8;
     const mediaOffset = 24 + 8 * maxDeckProjects;
-    const browserFrame = new Float32Array(mediaOffset + 12);
+    const browserFrame = new Float32Array(mediaOffset + 16);
     const projection = browserFrame.subarray(0, 4);
     const deck = browserFrame.subarray(4, 8);
     const deckPose = browserFrame.subarray(8, 12);
@@ -310,7 +405,10 @@
     const releasePointer = browserFrame.subarray(20 + 8 * maxDeckProjects, 24 + 8 * maxDeckProjects);
     const media = browserFrame.subarray(mediaOffset, mediaOffset + 4);
     const entryRing = browserFrame.subarray(mediaOffset + 4, mediaOffset + 8);
-    const discTransform = browserFrame.subarray(mediaOffset + 8);
+    const discTransform = browserFrame.subarray(mediaOffset + 8, mediaOffset + 12);
+    const globeTouch = browserFrame.subarray(mediaOffset + 12); // Clip XY and how strongly the pointer lights the disc's icons.
+    let globePointed = false;
+    let globeTouchTime;
     const cameraFrame = new Float32Array(12);
     const projectMenu = stage.querySelector('.stage-project-links');
     const projectList = projectMenu?.querySelector('ul');
@@ -369,6 +467,8 @@
     let detailSpread = 0;
     let deckPointer;
     let particleDelta = 0;
+    let statue; // The stone figure at the right edge (statue.js).
+    const statueSpot = { z: -2.3, y: 0, depth: 1, scale: 1, discX: 0, discY: 0 }; // Where it stands on the floor.
     let lastHoveredCard;
     let flowRelease;
     let releaseEase = 1;
@@ -383,6 +483,22 @@
     const iconDepth = new Float32Array(categoryCount);
     const figureDepth = new Float32Array(categoryCount);
     const iconOrder = links.map((_, index) => index);
+    const orbitNames = links.map((link) => link.querySelector('.stage-orbit-name'));
+    const hasOrbitNames = orbitNames.length > 0 && orbitNames.every(Boolean);
+    const orbitTitles = hasOrbitNames ? orbitNames.map((name) => {
+      const title = document.createElement('span');
+      title.className = 'stage-orbit-title';
+      title.dataset.name = name.textContent.trim();
+      title.setAttribute('aria-hidden', 'true');
+      name.after(title);
+      return title;
+    }) : [];
+    const wordmarkLayout = new Float32Array(categoryCount * 3);
+    const wordmarkEmphasis = new Float32Array(categoryCount);
+    let titleWidthRatios;
+    let wordmarksVisible = false;
+    let colorTexture;
+    let colorView;
     let depthTexture;
     let depthView;
     let centerDepth = 0;
@@ -430,9 +546,11 @@
     ];
     // The first four ring planes accelerate as they approach the frame edge (mediaRushDepth).
     const ringRush = [0.7, 0.35, 0.5, 0.25, 2.2];
+    const ringApproachSeconds = globalThis.portfolioIntroSound?.ringApproachSeconds ?? 0;
     for (const [index, rush] of ringRush.slice(0, -1).entries()) {
       const pastFrame = 2 / (1 + Math.sqrt(1 + 4 * rush));
-      openingSoundCues.push([ringLeadSeconds + (index + pastFrame) * ringPassSeconds, 'ringPass', index]);
+      const crossing = ringLeadSeconds + (index + pastFrame) * ringPassSeconds;
+      openingSoundCues.push([crossing - ringApproachSeconds, 'ringPass', index]);
     }
     // Middle of each lettering scatter's landing window in lineVertex.
     const lineLandings = [0.485, 0.885, 0.835, 0.835, 0.61];
@@ -445,10 +563,9 @@
     });
     // The digits send an outward pulse as each of the four groove rings finishes.
     openingSoundCues.push([fromDesignTime(12.2), 'codeDigit', undefined, undefined, soundDetailGain]);
-    // This build writes 320 digits in unequal rings, from the widest to the narrowest.
-    [93, 177, 253, 320].forEach((written, ring) => {
-      openingSoundCues.push([fromDesignTime(12.2 + 3 * written / 320), 'codePulse', ring, undefined, soundDetailGain]);
-    });
+    for (let ring = 1; ring <= 4; ring++) {
+      openingSoundCues.push([fromDesignTime(12.2 + 0.75 * ring), 'codePulse', ring - 1, undefined, soundDetailGain]);
+    }
     // The ring gate advances twice a second until it leaves the view. The wall strips
     // then accelerate: filmScroll(t) crosses film frames 3, 6 and 10 at these design times.
     for (let frameIndex = 1; frameIndex <= 4; frameIndex++) {
@@ -487,7 +604,7 @@
     // The fourth chapter's dust on and around the disc; every grain's path is worked out in the shader.
     const restGrains = 16000;
     // The disc's ones and zeros: enough glyph slots for every groove ring; spare ones stay hidden.
-    const codeGlyphs = 330;
+    const codeGlyphs = 340;
     // The star cylinder behind the whole opening: each star is a head and a three-grain tail.
     const starCount = 6000;
     // The fifth chapter's film: four strips, 64 grains across and 240 down the tunnel wall.
@@ -500,6 +617,8 @@
     const linePoints = new Float32Array((storyLineCount + storyLineCount * lineSlots) * 4);
     const lineWidths = new Float32Array(storyLineCount);
     const lineHeights = new Float32Array(storyLineCount);
+    const lineInkHeights = new Float32Array(storyLineCount); // Height of each line's letters themselves, in CSS pixels.
+    const lineReaches = new Float32Array(storyLineCount); // From each line's centre to the farthest corner of its letters.
     let lineActive = false;
     let lineKey = '';
 
@@ -522,6 +641,7 @@
         const box = twin.getBoundingClientRect();
         lineWidths[k] = box.width;
         lineHeights[k] = box.height;
+        lineReaches[k] = 0;
         const style = getComputedStyle(twin);
         const scale = 2;
         const pad = 4;
@@ -543,6 +663,10 @@
             range.setEnd(node, index + 1);
             const rect = range.getBoundingClientRect();
             if (!rect.width) continue;
+            const across = Math.max(box.left + box.width / 2 - rect.left, rect.right - box.left - box.width / 2);
+            // A letter's box is taller than the letter, so only most of its height counts.
+            const down = Math.abs((rect.top + rect.bottom) / 2 - box.top - box.height / 2) + rect.height * 0.3;
+            lineReaches[k] = Math.max(lineReaches[k], Math.hypot(across, down));
             pen.fillText(glyph, rect.left - box.left + pad, (rect.top + rect.bottom) / 2 - box.top + pad);
           }
         }
@@ -550,6 +674,22 @@
         const alpha = pen.getImageData(0, 0, ink.width, ink.height).data;
         const filled = [];
         for (let index = 3; index < alpha.length; index += 4) if (alpha[index] > 110) filled.push((index - 3) / 4);
+        const inkTop = Math.floor(filled[0] / ink.width);
+        const inkBottom = Math.floor(filled[filled.length - 1] / ink.width) + 1;
+        lineInkHeights[k] = filled.length ? (inkBottom - inkTop) / scale : 0;
+        if (k === 3 && filled.length) {
+          // A line box leaves uneven room around its letters. The digit rings mirror around this line,
+          // so its letters, not its box, sit on the disc's centre. The grains follow the moved box.
+          let inkLeft = ink.width;
+          let inkRight = 0;
+          for (const pixel of filled) {
+            inkLeft = Math.min(inkLeft, pixel % ink.width);
+            inkRight = Math.max(inkRight, pixel % ink.width + 1);
+          }
+          const shiftX = (ink.width - inkLeft - inkRight) / 2 / scale;
+          const shiftY = (ink.height - inkTop - inkBottom) / 2 / scale;
+          line.style.translate = `${shiftX.toFixed(2)}px ${shiftY.toFixed(2)}px`;
+        }
         const count = Math.min(lineSlots, filled.length);
         const cx = box.left + box.width / 2;
         const cy = box.top + box.height / 2;
@@ -1184,6 +1324,27 @@
       return { angle, distance: nearest, contactX, contactY };
     }
 
+    // A mouse lights the icons on the disc as it passes; a finger does while it is down.
+    function pointAtGlobe(event) {
+      globePointed = event.type !== 'pointerleave' && event.type !== 'pointercancel'
+        && (event.pointerType === 'mouse' || (event.type !== 'pointerup' && event.buttons > 0));
+      if (!globePointed) return;
+      const box = canvas.getBoundingClientRect();
+      globeTouch[0] = 2 * (event.clientX - box.left) / box.width - 1;
+      globeTouch[1] = 1 - 2 * (event.clientY - box.top) / box.height;
+    }
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'pointerleave']) {
+      stage.addEventListener(type, pointAtGlobe, { passive: true });
+    }
+
+    // The light comes up at once and lingers after the pointer leaves.
+    function settleGlobeTouch(now) {
+      const delta = Math.min(0.05, Math.max(0, (now - (globeTouchTime ?? now)) / 1000));
+      globeTouchTime = now;
+      const target = Number(globePointed && !motion.matches);
+      globeTouch[2] += (target - globeTouch[2]) * (1 - Math.exp(-delta * (target ? 14 : 2.6)));
+    }
+
     function updatePointerFrame(pointer) {
       pointerFrame.set(pointer ? [
         2 * pointer.x / viewWidth - 1,
@@ -1374,6 +1535,22 @@
       });
     }
 
+    function prepareOrbitTitleWidths() {
+      const context = document.createElement('canvas').getContext('2d');
+      const measure = () => {
+        if (context) context.font = 'italic 420 80px Newsreader, Georgia, serif';
+        titleWidthRatios = orbitTitles.map(({ dataset: { name } }) => context
+          ? context.measureText(name).width / 80 - 0.045 * (name.length - 1)
+          : name.length * 0.48);
+      };
+      measure();
+      document.fonts?.load('italic 420 80px Newsreader', orbitTitles.map((title) => title.dataset.name).join(' '))
+        .then(() => {
+          measure();
+          schedule();
+        }, () => {});
+    }
+
     function placeCategories(frame) {
       const [cameraY, cameraZ, aimY, focalLength] = frame.subarray(8, 12);
       const aspect = viewWidth / viewHeight;
@@ -1396,6 +1573,9 @@
       }
 
       placeDeckProjects(project);
+      const [, floorY, floorDepth] = project(0, 0, statueSpot.z);
+      const [discX, discY] = project(0, 0, 0);
+      Object.assign(statueSpot, { y: floorY, depth: floorDepth, scale: focal / floorDepth, discX, discY });
       const discBase = 0.57;
       centerDepth = project(0, discBase, 0)[2];
 
@@ -1445,6 +1625,10 @@
       for (const range of silhouetteRanges) range[1] = 0;
       const leadFocus = Math.max(...expansion);
       const showDesktopHomeLabels = desktop.matches && selection === -1 && leadFocus < 0.01;
+      const showOrbitNames = showDesktopHomeLabels && showLabels && !compactHome.matches && hasOrbitNames;
+      if (showOrbitNames && !titleWidthRatios) prepareOrbitTitleWidths();
+      const smallFontSize = Math.max(11, Math.min(13, viewWidth * 0.01));
+      const heroFontSize = Math.max(38, Math.min(108, viewWidth * 0.065, viewHeight * 0.104));
       links.forEach((link, index) => {
         const focus = expansion[index];
         const phase = orbitAngle + index * 2 * Math.PI / categoryCount;
@@ -1531,12 +1715,26 @@
         hitFigures.set([centerX, figureCenter, width / 2, Math.max(20, (footY - crownY) / 2)], index * 4);
         const labelCenter = left + width / 2 + (crownX - left - width / 2) * labelBlend;
         figureDepth[index] = depth;
+        if (showOrbitNames) {
+          const ratio = titleWidthRatios[index];
+          const size = Math.min(heroFontSize, viewWidth * 0.36 / ratio);
+          const nameWidth = ratio * size;
+          const edge = nameWidth / 2 + 20;
+          // The guitar's visual weight is in the body, left of its projected center.
+          const attachmentX = index === musicIndex ? centerX - width * 0.12 - size * 0.48 : centerX;
+          const isMusic = index === musicIndex;
+          const attachmentY = crownY + (footY - crownY) * (isMusic ? 0.81 : 0.79) - (isMusic ? size * 0.12 : 0);
+          const titleX = Math.min(viewWidth - edge, Math.max(edge, attachmentX + nameWidth * 0.245));
+          const titleY = Math.min(viewHeight - size * 0.55 - 14, attachmentY);
+          wordmarkLayout[index * 3] = titleX - labelCenter;
+          wordmarkLayout[index * 3 + 1] = titleY - labelY;
+          wordmarkLayout[index * 3 + 2] = size;
+        }
         orbit.set([
           labelCenter * 2 / viewWidth - 1,
           1 - labelY * 2 / viewHeight,
           crownDepth + (deckLabelDepth - crownDepth) * labelBlend,
-          // Desktop names are visible on the orbit, as well as in the open category.
-          showLabels && !link.inert ? resolve * (showDesktopHomeLabels ? 1 : labelBlend) : 0,
+          showLabels && !link.inert ? resolve * (showDesktopHomeLabels && !showOrbitNames ? 1 : labelBlend) : 0,
         ], labelOffset + index * 4);
         link.style.setProperty('--orbit-x', left.toFixed(2) + 'px');
         link.style.setProperty('--orbit-y', top.toFixed(2) + 'px');
@@ -1545,6 +1743,35 @@
         link.style.zIndex = String(Math.round((16 - crownDepth) * 100));
       });
       iconOrder.sort((a, b) => figureDepth[a] - figureDepth[b]);
+      if (showOrbitNames) {
+        const front = iconOrder[0];
+        const step = Math.min(1, particleDelta / 0.34);
+        orbitTitles.forEach((title, index) => {
+          const featured = index === front;
+          const target = Number(featured);
+          const current = wordmarkEmphasis[index];
+          wordmarkEmphasis[index] = motion.matches || !wordmarksVisible
+            ? target : Math.min(1, Math.max(0, current + (featured ? step : -step)));
+          const emphasis = ease(0, 1, wordmarkEmphasis[index]);
+          const offsetX = wordmarkLayout[index * 3] * emphasis;
+          const offsetY = wordmarkLayout[index * 3 + 1] * emphasis;
+          const heroSize = wordmarkLayout[index * 3 + 2];
+          const size = smallFontSize + (heroSize - smallFontSize) * emphasis;
+          const titleOpacity = ease(0.16, 0.42, emphasis);
+          const translation = `translate3d(${offsetX.toFixed(2)}px,${offsetY.toFixed(2)}px,0)`;
+          const name = orbitNames[index];
+          name.style.setProperty('--orbit-name-opacity', (1 - titleOpacity).toFixed(3));
+          name.style.setProperty('--orbit-name-transform', `${translation} scale(${(size / smallFontSize).toFixed(3)})`);
+          title.style.fontSize = `${heroSize.toFixed(2)}px`;
+          title.style.opacity = titleOpacity.toFixed(3);
+          title.style.transform = `${translation} translate(-50%,-50%) scale(${(size / heroSize).toFixed(3)})`;
+          title.toggleAttribute('data-featured', featured);
+        });
+      }
+      if (wordmarksVisible !== showOrbitNames) {
+        wordmarksVisible = showOrbitNames;
+        nav.toggleAttribute('data-orbit-wordmarks', wordmarksVisible);
+      }
       showFrontCategory?.(compactHome.matches && showLabels && selection === -1 && leadFocus < 0.01
         ? iconOrder[0] : undefined, orbitAngle);
       advanceSurface(frame[0], frame[7], leadFocus);
@@ -1558,6 +1785,12 @@
     function useFallback() {
       exited = true;
       cancelAnimationFrame(scheduled);
+      colorTexture?.destroy();
+      depthTexture?.destroy();
+      colorTexture = undefined;
+      depthTexture = undefined;
+      colorView = undefined;
+      depthView = undefined;
       setSelection(-1);
       stage.removeAttribute('data-deck');
       stage.removeAttribute('data-deck-ready');
@@ -1603,6 +1836,7 @@
             if (showCategories && !openingHeld && !(desktop.matches && approaching)) {
               placeCategories(cameraFrame);
             }
+            settleGlobeTouch(performance.now());
             device.queue.writeBuffer(uniformBuffer, frameUniformBytes, browserFrame);
           },
           draw_scene(layer, vertices, count, firstInstance) {
@@ -1618,6 +1852,8 @@
               }
               pass.setPipeline(groups.scene);
               pass.draw(vertices, count, 0, firstInstance);
+              pass.setPipeline(groups.sceneEdge);
+              pass.draw((2 * 256 + 2) * 6); // Two rims of edgeSegments, and two upright sides.
               if (media[1] > 0 && media[0] < artDuration) {
                 if (starActive) {
                   pass.setPipeline(groups.stars);
@@ -1671,6 +1907,15 @@
             pass.setPipeline(groups.reflections);
             pass.draw(stripVertices, Math.floor(count / 4), 0, firstInstance / 4);
 
+            if (iconCount) {
+              pass.setPipeline(groups.silkSheet);
+              pass.draw(420 * 56 * 6); // silkAround by silkOut quads.
+              statue?.drawInScene(pass);
+              pass.setBindGroup(0, groups.bindGroup);
+              pass.setPipeline(groups.silk);
+              pass.draw(stripVertices, desktop.matches ? 9000 : 5000);
+            }
+
             const flowCount = count - iconCount;
             if (iconCount) {
               pass.setPipeline(groups.iconDepth);
@@ -1678,13 +1923,21 @@
               if (silhouetteLength) pass.setVertexBuffer(0, silhouetteBuffer);
               const transitioning = expansion.some((value) => value > 0.025);
               const perIcon = orbitMetadata[1];
+              const drawVeil = (index) => {
+                const [start, length] = silhouetteRanges[index];
+                if (!length) return;
+                pass.setPipeline(groups.iconVeil);
+                pass.draw(length, 1, start);
+              };
               if (transitioning) {
+                iconOrder.forEach(drawVeil);
                 // Selected icons can borrow detail grains from all four seed ranges.
                 pass.setPipeline(groups.icons);
                 pass.draw(stripVertices, iconCount, 0, firstInstance + flowCount);
               }
               for (const index of iconOrder) {
                 if (!transitioning) {
+                  drawVeil(index);
                   pass.setPipeline(groups.icons);
                   pass.draw(stripVertices, perIcon, 0, firstInstance + flowCount + index * perIcon);
                 }
@@ -1711,6 +1964,7 @@
               pass.setPipeline(groups.projectLinks);
               pass.draw(6, Math.max(0, 3 * deck[3] - 1) * 2400);
             }
+            statue?.drawOpened(pass);
           },
         },
       });
@@ -1718,6 +1972,7 @@
       const count = compiled.particle_count(showCategories);
       const payloadCount = compiled.particle_data_count(showCategories);
       const seeds = new Float32Array(compiled.memory.buffer, compiled.particles(showCategories), payloadCount * 4);
+      fillController(seeds);
       orbitMetadata[0] = count;
       orbitMetadata[1] = (payloadCount - count) / (3 * categoryCount);
       seedRanges[0] = compiled.particle_count(0);
@@ -1804,6 +2059,9 @@
       const over = { operation: 'add', srcFactor: 'one', dstFactor: 'one-minus-src-alpha' };
       const additiveTarget = { format, blend: { color: additive, alpha: additive } };
       const overTarget = { format, blend: { color: over, alpha: over } };
+      // The icons keep each pixel's brightest grain, so packed grains never pile up to white.
+      const brightest = { operation: 'max', srcFactor: 'one', dstFactor: 'one' };
+      const brightestTarget = { format, blend: { color: brightest, alpha: brightest } };
       const pipeline = (vertex, fragment, target, depthWriteEnabled = false, depthCompare = 'less-equal',
         buffers = [], constants = {}, topology = 'triangle-list') =>
         device.createRenderPipelineAsync({
@@ -1811,6 +2069,7 @@
           vertex: { module: shader, entryPoint: vertex, buffers, constants },
           fragment: { module: shader, entryPoint: fragment, targets: [target] },
           primitive: { topology },
+          multisample: { count: sampleCount },
           depthStencil: { format: 'depth32float', depthWriteEnabled, depthCompare },
         });
       const particlePipeline = (vertex, fragment, target, depthWriteEnabled = false, depthCompare = 'less-equal') =>
@@ -1843,20 +2102,23 @@
       const grainPipeline = (entryPoint, constants, ...layouts) => device.createRenderPipelineAsync({
         layout: device.createPipelineLayout({ bindGroupLayouts: [layout, ...layouts] }),
         vertex: { module: shader, entryPoint, constants },
-        fragment: { module: shader, entryPoint: 'particleFragment', targets: [additiveTarget] },
+        fragment: { module: shader, entryPoint: 'openingFragment', targets: [additiveTarget] },
         primitive: { topology: 'triangle-strip' },
+        multisample: { count: sampleCount },
         depthStencil: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'always' },
       });
       const [
-        scene, reflections, iconDepth, icons, labels, iconOcclusion, carriers, flow, projectLinks, mediaArt,
-        sandStep, sand, webPipeline, playPipeline, restPipeline, codePipeline, starPipeline, filmPipeline, wordPipeline, linePipeline,
+        scene, reflections, iconDepth, icons, labels, iconOcclusion, iconVeil, carriers, flow, projectLinks, mediaArt,
+        sandStep, sand, webPipeline, playPipeline, restPipeline, codePipeline, starPipeline, filmPipeline, wordPipeline, linePipeline, silk, silkSheet, sceneEdge,
       ] = await Promise.all([
         pipeline('sceneVertex', 'sceneFragment', { format }, true),
         particlePipeline('reflectedParticleVertex', 'particleFragment', additiveTarget, false, 'always'),
         particlePipeline('iconDepthVertex', 'particleDepth', { format, writeMask: 0 }, true),
-        particlePipeline('particleVertex', showCategories ? 'iconColorFragment' : 'particleFragment', additiveTarget),
+        particlePipeline('particleVertex', showCategories ? 'iconColorFragment' : 'particleFragment', showCategories ? brightestTarget : additiveTarget),
         pipeline('labelVertex', 'labelFragment', overTarget, true),
         pipeline('iconOcclusionVertex', 'iconOcclusionFragment', { format, writeMask: 0 }, true, 'less-equal',
+          [{ arrayStride: silhouetteStride * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }]),
+        pipeline('iconOcclusionVertex', 'iconVeilFragment', overTarget, false, 'less-equal',
           [{ arrayStride: silhouetteStride * 4, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }]),
         particlePipeline('carrierVertex', 'particleFragment', additiveTarget),
         particlePipeline('particleVertex', 'flowFragment', overTarget),
@@ -1874,10 +2136,13 @@
         grainPipeline('filmVertex', { ringLeadSeconds, ringPassSeconds, ringCount }),
         grainPipeline('wordVertex', { ringLeadSeconds, ringPassSeconds, ringCount, wordCopies }, wordLayout),
         grainPipeline('lineVertex', { ringLeadSeconds, ringPassSeconds, ringCount, lineCopies }, lineLayout),
+        particlePipeline('silkVertex', 'particleFragment', additiveTarget),
+        pipeline('silkSheetVertex', 'silkSheetFragment', additiveTarget),
+        pipeline('sceneEdgeVertex', 'sceneEdgeFragment', { format }, true, 'always'),
       ]);
       groups = {
-        scene, reflections, iconDepth, icons, labels, iconOcclusion, carriers, flow, projectLinks, mediaArt,
-        sandStep, sand, sandParams, web: webPipeline, webLinks: web.links, play: playPipeline, playBuffer, rest: restPipeline, code: codePipeline, stars: starPipeline, film: filmPipeline, word: wordPipeline, wordBuffer, lines: linePipeline, lineBuffer,
+        scene, reflections, iconDepth, icons, labels, iconOcclusion, iconVeil, carriers, flow, projectLinks, mediaArt,
+        sandStep, sand, sandParams, web: webPipeline, webLinks: web.links, play: playPipeline, playBuffer, rest: restPipeline, code: codePipeline, stars: starPipeline, film: filmPipeline, word: wordPipeline, wordBuffer, lines: linePipeline, lineBuffer, silk, silkSheet, sceneEdge,
         lineRender: device.createBindGroup({ layout: lineLayout, entries: [{ binding: 6, resource: { buffer: lineBuffer } }] }),
         wordRender: device.createBindGroup({ layout: wordLayout, entries: [{ binding: 5, resource: { buffer: wordBuffer } }] }),
         playRender: device.createBindGroup({ layout: playLayout, entries: [{ binding: 4, resource: { buffer: playBuffer } }] }),
@@ -1913,6 +2178,9 @@
     }
 
     device.lost.then(useFallback);
+    globalThis.resonanceStatue?.create({ device, format, sampleCount, stage, motion, redraw: schedule })
+      .then((figure) => { statue = figure; schedule(); })
+      .catch((error) => console.warn('SEM GPU renderer:', error.message));
     device.addEventListener('uncapturederror', (event) => {
       console.warn('SEM GPU renderer:', event.error.message);
       useFallback();
@@ -2000,7 +2268,9 @@
       if (!reduced && waitingForEntry) entryRingTime += delta;
       if (entering) entryFadeTime += delta;
       const discReveal = showingArt ? ease(0, 0.72, entryFadeTime + approachTime) : 1;
-      entryRing.set([entryRingTime, Math.min(1, (entryRingTime + approachTime) / 1.6), discReveal, 0]);
+      entryRing.set([entryRingTime, Math.min(1, (entryRingTime + approachTime) / 1.6), discReveal,
+        lineReaches[3]]); // How far the line inside the digit rings reaches, in CSS pixels.
+      globeTouch[3] = lineInkHeights[3] / 2; // The rings open exactly as tall as that line's letters.
       media.set([approachTime, showingArt ? 1 - ease(artDuration, artDuration + artBackgroundFade, approachTime) : 0, width, height]);
       stage.toggleAttribute('data-media-art', media[1] > 0);
       const previousBeat = story?.dataset.beat;
@@ -2038,9 +2308,14 @@
 
       try {
         if (!depthTexture || depthTexture.width !== w || depthTexture.height !== h) {
+          colorTexture?.destroy();
           depthTexture?.destroy();
+          colorTexture = device.createTexture({
+            size: [w, h], format, sampleCount, usage: GPUTextureUsage.RENDER_ATTACHMENT,
+          });
+          colorView = colorTexture.createView();
           depthTexture = device.createTexture({
-            size: [w, h], format: 'depth32float', usage: GPUTextureUsage.RENDER_ATTACHMENT,
+            size: [w, h], format: 'depth32float', sampleCount, usage: GPUTextureUsage.RENDER_ATTACHMENT,
           });
           depthView = depthTexture.createView();
         }
@@ -2091,13 +2366,19 @@
           sandPass.dispatchWorkgroups(Math.ceil(sandGrains / 64));
           sandPass.end();
         }
+        statue?.prepare(encoder, {
+          width, height, ratio: w / width, delta, spot: statueSpot, time, disc: cameraFrame[7], lampHeight: 4.2,
+          home: 1 - ease(0, 0.22, Math.max(...expansion)),
+          visible: showCategories && time >= captionTime && !waitingForEntry && !approaching,
+        });
         pass = encoder.beginRenderPass({
           depthStencilAttachment: {
             view: depthView, depthLoadOp: 'clear', depthClearValue: 1, depthStoreOp: 'discard',
           },
           colorAttachments: [{
-            view: context.getCurrentTexture().createView(),
-            loadOp: 'clear', clearValue: { r: 0, g: 0, b: 0, a: stage.dataset.entry === 'waiting' ? 0 : 1 }, storeOp: 'store',
+            view: colorView,
+            resolveTarget: context.getCurrentTexture().createView(),
+            loadOp: 'clear', clearValue: { r: 0, g: 0, b: 0, a: stage.dataset.entry === 'waiting' ? 0 : 1 }, storeOp: 'discard',
           }],
         });
         compiled.render_frame(time, w, h, 0, selection + 1, 0, 0, showCategories);
@@ -2215,7 +2496,7 @@
       suppressDragClick = false;
       requestedProjectStep = undefined;
       if (stage.dataset.renderer !== 'webgpu' || !stage.hasAttribute('data-captions')
-          || event.target.closest('.mark-link, .stage-front-category, .stage-project-close, .stage-deck-index, .music-deck-controls, .project-detail')) return;
+          || event.target.closest('.portfolio-toolbar, .stage-front-category, .stage-deck-index, .music-deck-controls, .project-detail')) return;
       const mode = selection === -1 ? 'orbit' : 'deck';
       if (mode === 'deck' && (!stage.hasAttribute('data-deck-ready') || deckItems.length < 2)) return;
       drag = {

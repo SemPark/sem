@@ -122,18 +122,18 @@ test('a line grows as it fades, the moment it clears', () => {
 test('a Korean browser tells the opening story in Korean, and others keep English', () => {
   const html = readFileSync('index.html', 'utf8');
   const lines = [...html.matchAll(/class="stage-story-line" data-voice="\w+" data-ko="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(lines, ['마음을 울리는 소리,', '사람이 모이는 공간,', '함께 즐기는 놀이,', '꼭 필요한 도구,', '기억에 남을 장면까지']);
+  assert.deepEqual(lines, ['마음을 울리는 소리도', '사람이 모이는 공간도', '함께 즐기는 놀이도', '꼭 필요한 도구도', '기억에 남을 장면까지']);
   assert.match(html, /class="stage-story-reach" data-ko="함께 만듭니다">made to resonate</);
   const { localize } = (() => { const g = {}; require('node:vm').runInNewContext(readFileSync('story.js', 'utf8'), { globalThis: g }); return g.portfolioStory; })();
   const make = () => {
-    const elements = [{ dataset: { ko: '마음을 울리는 소리,' }, textContent: 'Start with a vibration.' }];
+    const elements = [{ dataset: { ko: '마음을 울리는 소리도' }, textContent: 'Start with a vibration.' }];
     const story = { lang: '', textContent: '', querySelectorAll: () => elements };
     return { story, elements, document: { querySelector: () => story } };
   };
   const korean = make();
   localize(korean.document, 'ko-KR');
   assert.equal(korean.story.lang, 'ko');
-  assert.equal(korean.elements[0].textContent, '마음을 울리는 소리,');
+  assert.equal(korean.elements[0].textContent, '마음을 울리는 소리도');
   const english = make();
   localize(english.document, 'en-US');
   assert.equal(english.elements[0].textContent, 'Start with a vibration.');  // Back to English: each element returns to the text it was written with.
@@ -152,7 +152,8 @@ test('the globe in the top right corner switches the language and keeps the choi
   assert.match(story, /localStorage\?\.setItem\(languageKey, next\)/);
   assert.match(story, /code\.textContent = korean \? 'KR' : 'EN'/);
   const styles = readFileSync('styles.css', 'utf8');
-  assert.match(styles, /\.stage-language \{\n  position: absolute;\n  inset: max\(12px, env\(safe-area-inset-top\)\) max\(12px, env\(safe-area-inset-right\)\) auto auto;/);
+  assert.match(styles, /\.portfolio-toolbar \{\n  position: absolute;\n  inset: var\(--toolbar-top\) var\(--toolbar-right\) auto var\(--toolbar-left\);/);
+  assert.match(html, /class="portfolio-toolbar-actions"[^>]*aria-label="Sound and language"[\s\S]*?class="stage-sound"[\s\S]*?class="stage-language"/);
   assert.match(styles, /\.stage-intro-skip \{\n  position: absolute;\n  inset: auto max\(12px, env\(safe-area-inset-right\)\) max\(12px, env\(safe-area-inset-bottom\)\) auto;/);
   // Switching during the intro samples the lines again for the particles.
   assert.match(readFileSync('renderer/renderer.js', 'utf8'), /const key = \[view\.width, view\.height, story\?\.lang\]\.join\(\);/);
@@ -183,7 +184,7 @@ test('the cut-down game font holds every glyph of the Korean game line', () => {
   assert.equal(font.subarray(0, 4).toString('latin1'), 'wOFF');
   assert.ok(font.length < 4096);
   // The glyph list is checked when the font is cut (진행상황.md); here the line must still be the one it was cut for.
-  assert.equal(line, '함께 즐기는 놀이,');
+  assert.equal(line, '함께 즐기는 놀이도');
   assert.ok(readFileSync('assets/fonts/sem-play-dots-LICENSE.txt', 'utf8').startsWith('The MIT License'));
 });
 
@@ -196,4 +197,12 @@ test('Korean lines move as far and last as long as the English ones, and Enter r
   assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-line \{ --fx: 1\.25; \}/);
   assert.match(readFileSync('story.js', 'utf8'), /element\.style\.setProperty\('--pace', \(letters\(element\.dataset\.en\) \/ letters\(element\.dataset\.ko\)\)\.toFixed\(2\)\)/);
   assert.match(readFileSync('index.html', 'utf8'), /<button class="stage-entry-enter" type="button" aria-live="polite" data-ko="들어가기">Enter<\/button>/);
+});
+
+test('the opening words are near white with a warm light, in every voice', () => {
+  const css = require('node:fs').readFileSync('styles.css', 'utf8');
+  assert.match(css, /\.stage-story-line \{\s+color: #fffaf0;/);
+  assert.match(css, /\.stage-story-name \{\s+color: #fffaf0;/);
+  // The afterimage animation ends on the same light as the other lines.
+  assert.equal(css.match(/var\(--line-light\)/g).length, 3);
 });

@@ -9,6 +9,7 @@ const opening = stage.querySelector('.stage-entry');
 const stageNavigation = stage.querySelector('.stage-navigation');
 const stageLinks = [...stage.querySelectorAll('[data-stage-category]')];
 const projectLinks = document.querySelector('#stage-project-links');
+const categoryBack = stage.querySelector('.stage-project-close');
 const projectList = projectLinks.querySelector('.stage-project-artworks');
 const projectEmpty = projectLinks.querySelector('.stage-project-empty');
 const projectIndex = projectLinks.querySelector('.stage-deck-index');
@@ -761,13 +762,36 @@ let backgroundEnabled = true;
 let soundStarted = false;
 let effectsAllowed = false;
 let entryQueued = false;
+let musicGain;
+let musicHasPlayed = false;
+let pendingMusicFade = 0;
+let musicFadeFrame = 0;
+const musicFadeCurve = Float32Array.from({ length: 33 }, (_, index) =>
+  0.5 * (1 - Math.cos(Math.PI * index / 32)));
+
+introMusic.addEventListener('playing', () => {
+  if (!pendingMusicFade) return;
+  const seconds = pendingMusicFade;
+  pendingMusicFade = 0;
+  musicHasPlayed = true;
+  if (musicGain) {
+    musicGain.gain.setValueCurveAtTime(musicFadeCurve, musicGain.context.currentTime, seconds);
+    return;
+  }
+  const start = performance.now();
+  function fade(now) {
+    const progress = Math.max(0, Math.min(1, (now - start) / (seconds * 1000)));
+    introMusic.volume = 0.5 * (1 - Math.cos(Math.PI * progress));
+    musicFadeFrame = progress < 1 ? requestAnimationFrame(fade) : 0;
+  }
+  musicFadeFrame = requestAnimationFrame(fade);
+});
 
 function syncSoundButtons() {
   const waiting = stage.dataset.entry === 'waiting' && !entrance.hidden;
   const enabled = backgroundEnabled && (soundStarted || waiting);
   for (const button of soundButtons) {
     button.setAttribute('aria-pressed', String(enabled));
-    button.textContent = enabled ? 'Sound on' : 'Sound off';
   }
 }
 
@@ -779,6 +803,16 @@ function playBackgroundSound() {
   if (!introMusic.hasAttribute('src')) introMusic.src = introMusic.dataset.src;
   else if (introMusic.error) introMusic.load();
   if (introMusic.paused) {
+    musicGain ??= introEffects?.connectMusic(introMusic) ?? null;
+    if (musicGain) {
+      const now = musicGain.context.currentTime;
+      musicGain.context.resume().catch(() => {});
+      musicGain.gain.cancelScheduledValues(0);
+      musicGain.gain.setValueAtTime(0, now);
+    } else {
+      introMusic.volume = 0;
+    }
+    pendingMusicFade = musicHasPlayed ? 0.22 : 2.5;
     introMusic.play().catch((error) => {
       if (error.name !== 'AbortError' && !effectsAllowed) silenceBackgroundSound();
     });
@@ -788,6 +822,14 @@ function playBackgroundSound() {
 function silenceBackgroundSound() {
   backgroundEnabled = false;
   introMusic.pause();
+  pendingMusicFade = 0;
+  cancelAnimationFrame(musicFadeFrame);
+  musicFadeFrame = 0;
+  if (musicGain) {
+    const now = musicGain.context.currentTime;
+    musicGain.gain.cancelScheduledValues(0);
+    musicGain.gain.setValueAtTime(0, now);
+  }
   introEffects?.stop();
   syncSoundButtons();
 }
@@ -879,6 +921,7 @@ function showPreview(index, restoreFocus = false) {
   musicControls.hidden = !music;
   musicDeckPosition = 0;
   stage.toggleAttribute('data-preview', index !== -1);
+  categoryBack.hidden = index === -1;
   stageLinks.forEach((link, position) => {
     link.setAttribute('aria-expanded', String(position === index));
     if (position === index) link.setAttribute('aria-current', 'true');
@@ -1003,33 +1046,14 @@ stageLinks.forEach((link, index) => {
 stage.addEventListener('entrance:dismiss', () => showPreview(-1));
 stage.addEventListener('click', (event) => {
   if (previewIndex !== -1 && stage.dataset.renderer !== 'webgpu'
-      && !event.target.closest('a, .stage-project-links')) showPreview(-1);
+      && !event.target.closest('a, .portfolio-toolbar, .stage-project-links')) showPreview(-1);
 });
-projectLinks.querySelector('.stage-project-close').addEventListener('click', () => showPreview(-1, true));
+categoryBack.addEventListener('click', () => showPreview(-1, true));
 document.addEventListener('keydown', (event) => {
   if (!detail.open && !entrance.hidden && event.key === 'Escape' && previewIndex !== -1) {
     event.preventDefault();
     showPreview(-1, true);
   }
-});
-
-function isPlainClick(event) {
-  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-}
-
-document.querySelector('#return-home').addEventListener('click', (event) => {
-  if (!isPlainClick(event)) return;
-  event.preventDefault();
-  if (soundStarted) navigate('');
-  else location.assign(location.pathname + location.search);
-});
-
-stage.querySelector('.mark-link').addEventListener('click', (event) => {
-  if (!soundStarted || !isPlainClick(event)) return;
-  event.preventDefault();
-  if (stage.dataset.entry === 'entering' || !stage.hasAttribute('data-intro-complete')) finishEntry('skipped');
-  if (previewIndex !== -1) showPreview(-1, true);
-  if (location.hash) navigate('');
 });
 
 tabs.forEach((tab, index) => {

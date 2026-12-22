@@ -11,8 +11,9 @@ struct Frame {
   edgeRelease: vec4f, // Signed slot (negative for gap), angle or gap fraction, age, start.
   releasePointer: vec4f, // Pointer position at particle separation in zw.
   media: vec4f, // Opening artwork time, darkness over the stage, CSS viewport size.
-  entryRing: vec4f, // Time spent spinning before the fly-through, trace progress, disc visibility.
+  entryRing: vec4f, // Time spent spinning before the fly-through, trace progress, disc visibility, how far the fourth line reaches from its centre in CSS pixels.
   discTransform: vec4f, // Horizontal center offset and x/z scale.
+  globeTouch: vec4f, // Pointer in clip coordinates and how strongly it lights the globe; half the fourth line's letter height in CSS pixels.
 }
 
 struct Orbit {
@@ -33,8 +34,8 @@ struct Orbit {
 @group(0) @binding(5) var<storage, read> surfaceDisplacement: array<vec4f>;
 @group(0) @binding(6) var projectAtlas: texture_2d<f32>;
 
-const gold = vec3f(1.0, 0.64, 0.28);
-const paleGold = vec3f(1.0, 0.88, 0.66);
+const gold = vec3f(1.0, 0.52, 0.24);
+const paleGold = vec3f(1.0, 0.80, 0.60);
 const topY = 0.55;
 const bottomY = 0.37;
 const backWallZ = -6.1;
@@ -204,6 +205,39 @@ fn isMesh(category: u32) -> bool {
   return category == musicCategory || category == gamesCategory || category == appsCategory || category == videoCategory;
 }
 
+const globeRadius = 0.49;
+const iconHideDepth = 0.06; // How far behind a face its grains start to hide others, in icon sizes.
+const iconLeast = 0.22; // The smallest share of an icon's grains that is drawn.
+const iconSpread = 0.00024; // Share per squared icon half width, measured in grain radii.
+const iconKeep = 2.3;
+const iconSoften = 0.24; // How much wider an icon's grain is than the scene's others.
+
+// How near a point of an icon is to the pointer, 0 to 1, over about the icon's half height on screen.
+fn iconLight(point: vec3f, category: u32) -> f32 {
+  if (frame.globeTouch.z < 0.01) { return 0.0; }
+  let figure = orbit.figures[category];
+  let scale = orbit.rim[category].z;
+  let depth = project(vec3f(figure.x, figure.w + globeRadius * scale, figure.y)).z;
+  let reach = 0.95 * globeRadius * scale * focal() / depth;
+  let offset = (project(point).xy - frame.globeTouch.xy) * vec2f(aspect(), 1.0) / reach;
+  return frame.globeTouch.z * square(max(0.0, 1.0 - dot(offset, offset)));
+}
+
+// A light that wanders over the side of an icon facing the camera, 1 at its middle. Each icon has its
+// own moment. The big icon's sweep in renderer.js follows the same path.
+fn iconSweep(offset: vec3f, toEye: vec3f, category: u32) -> f32 {
+  let t = frame.viewport.x + 5.3 * (f32(category) - 1.0);
+  let across = 0.68 * sin(t * 0.9);
+  let up = 0.55 * sin(t * 1.27 + 1.0);
+  if (category != 1u) {
+    // The other icons are nearly flat, so there it is a spot that crosses their face.
+    let place = vec2f(offset.x, dot(offset, upward())) / (0.52 * orbit.rim[category].z);
+    return 1.0 - smoothstep(0.0, 0.85, length(place - vec2f(across, up)));
+  }
+  let light = across * vec3f(1.0, 0.0, 0.0) + up * upward() + sqrt(1.0 - across * across - up * up) * toEye;
+  return smoothstep(0.62, 1.0, dot(normalize(offset), normalize(light)));
+}
+
 fn meshNormal(packed: f32, category: u32, yaw: f32, focus: f32) -> vec3f {
   let bits = u32(packed * 1048576.0);
   let map = vec2f(f32(bits & 127u), f32((bits >> 7u) & 127u)) * (2.0 / 127.0) - 1.0;
@@ -225,8 +259,10 @@ fn solidMaterial(category: u32, seed: f32, point: vec3f, pose: vec4f, scale: f32
     finish = f32(u32(finish * 1048576.0) >> 14u) / 63.0;
   }
   let facing = dot(normal, normalize(eye() - center));
-  let front = smoothstep(-0.10, 0.14, facing);
-  let intensity = front * mix(0.20, 2.44, smoothstep(0.12, 0.86, finish));
+  // Only the globe is shaded by which way it faces; the flat icons read evenly, as on the large front icon.
+  let front = select(1.0, smoothstep(-0.10, 0.14, facing), category == 1u);
+  // The dark parts are lifted so the whole shape reads, the globe's sea most, still under its land.
+  let intensity = front * select(mix(0.70, 2.60, finish), mix(1.35, 2.44, smoothstep(0.12, 0.86, finish)), category == 1u);
   return vec4f(mix(gold, paleGold, finish), intensity);
 }
 
@@ -365,7 +401,7 @@ fn discSideColor(side: vec3f, disc: f32, t: f32) -> vec3f {
   let toolMarks = noise(vec2f(cut.x * 86.0 + cut.y * 34.0, side.y * 48.0));
   let brushed = 0.07 + 0.14 * toolMarks + 0.30 * bevel;
   let rightRim = smoothstep(-0.15,0.87,side.x/disc);
-  return vec3f(0.038,0.051,0.056) * face + vec3f(1.0, 0.775, 0.48) * face * left * brushed * 0.85
+  return vec3f(0.038,0.051,0.056) * face + vec3f(1.0, 0.66, 0.38) * face * left * brushed * 0.85
       + vec3f(0.17,0.26,0.28) * rightRim * face * bevel;
 }
 
@@ -419,7 +455,7 @@ struct SceneFragmentOutput {
   @builtin(frag_depth) depth: f32,
 }
 
-@fragment fn sceneFragment(in: SceneOutput) -> SceneFragmentOutput {
+fn sceneShade(in: SceneOutput) -> SceneFragmentOutput {
   let artBackground = vec3f(20.0, 18.0, 13.0) / 255.0;
   let artClear = artBackground * mix(1.0, 0.44, smoothstep(0.0, 1.6, frame.media.x));
   let camera = eye();
@@ -428,6 +464,8 @@ struct SceneFragmentOutput {
   let disc = frame.sculpture.w;
   let t = frame.viewport.x;
   let finish = descent();
+  let spotlight = smoothstep(1.0, 3.2, t) * (1.0 - smoothstep(0.0, 0.85, frame.deckPose.x));
+  let spotAxis = vec2f(frame.discTransform.x, -0.20);
   let room = vec3f(0.014, 0.016, 0.018);
   let wallDistance = (backWallZ - camera.z) / min(ray.z, -0.001);
   let wallPoint = (camera + ray * wallDistance).xy;
@@ -444,7 +482,9 @@ struct SceneFragmentOutput {
       let radius = length(discLocal(floorPoint));
       let shadow = smoothstep(disc * 0.79, disc * 1.24, radius);
       let pool = exp(-0.083 * square(floorPoint.x + 1.27) - 0.044 * square(floorPoint.y - 0.5));
-      let floorColor = room * 0.72 + pool * shadow * vec3f(0.038, 0.033, 0.026);
+      let spill = spotlight * exp(-0.24 * dot(floorPoint - spotAxis, floorPoint - spotAxis));
+      let floorColor = room * 0.72 + shadow * (pool * vec3f(0.038, 0.033, 0.026)
+          + spill * vec3f(0.052, 0.026, 0.009));
       let floor = floorDiscColor(discLocal(floorPoint),
           vec3f(ray.x / frame.discTransform.y, -ray.y, ray.z / frame.discTransform.z), disc, t, floorColor);
       color = mix(color, floor, floorContact(floorPoint.y));
@@ -465,6 +505,8 @@ struct SceneFragmentOutput {
       hitsDisc = true;
       let localSide = discLocal(side.xz);
       color = discSideColor(vec3f(localSide.x, side.y, localSide.y), disc, t);
+      let topEdge = exp(-square((topY - side.y) / 0.027)) * exp(-square(localSide.x * 0.52));
+      color += spotlight * topEdge * vec3f(0.074, 0.038, 0.013);
     }
   }
 
@@ -514,8 +556,11 @@ struct SceneFragmentOutput {
           + vec3f(0.181, 0.180, 0.160) * rake * (square(surface) + grit * 0.19);
       let keyLanding = exp(-square((localTop.x + 1.90) * 0.83) - square((localTop.y - 0.76) * 1.25));
       color += vec3f(0.29, 0.184, 0.096) * keyLanding * (0.11 + 0.23 * surface + 0.14 * lip);
+      let spotOffset = top.xz - spotAxis;
+      let spotPool = exp(-dot(spotOffset, spotOffset) * 1.24);
+      color += spotlight * spotPool * vec3f(0.32, 0.155, 0.049) * (0.55 + 0.28 * albedo + 0.20 * lip);
       color += vec3f(0.29, 0.22, 0.14) * sheen * polish;
-      color += vec3f(1.0, 0.775, 0.48) * (rim * (0.018 + grazing * 0.24)
+      color += vec3f(1.0, 0.66, 0.38) * (rim * (0.018 + grazing * 0.24)
           + lip * (0.044 * incidence + 0.10 * reflectedStripe)
           + filteredLip * (0.69 * scan + 0.42 * ember + 0.36 * focus)
           + flakes * (0.22 * reflectedStripe + 0.46 * scan + 0.46 * ember)
@@ -556,20 +601,25 @@ struct SceneFragmentOutput {
     }
   }
 
-  // Restore the soft diagonal key from the early lighting study.
-  let beamStart = vec3f(-5.25, 1.83, -0.70);
-  let beamEnd = vec3f(-2.10, topY + 0.04, 0.62);
-  let beamLength = length(beamEnd - beamStart);
-  let beamAxis = (beamEnd - beamStart) / beamLength;
-  let beamNormal = cross(ray, beamAxis);
-  let norm2 = max(dot(beamNormal, beamNormal), 0.0001);
-  let closest = dot(cross(beamStart - camera, beamAxis), beamNormal) / norm2;
-  let along = dot(camera + closest * ray - beamStart, beamAxis);
-  let width = clamp(0.15 + 0.038 * along, 0.15, 0.30);
-  let beamRange = smoothstep(-0.16, 0.34, along) * (1.0 - smoothstep(0.72 * beamLength, beamLength, along));
-  let visibleBeam = smoothstep(0.0, 0.54, closest) * smoothstep(0.0, 0.32, distance - closest);
-  let haze = exp(-square(dot(camera - beamStart, beamNormal) / width) / norm2);
-  color += vec3f(0.052, 0.038, 0.024) * haze * beamRange * visibleBeam * smoothstep(0.32, 2.34, t);
+  if (spotlight > 0.0) {
+    // A vertical cone widens toward the record. Solid geometry masks the haze behind it.
+    // Project the lamp above the frame in both wide and tall layouts.
+    let sourceSlope = (1.16 - lensShift()) / focal();
+    let axisFromEye = vec3f(spotAxis.x - camera.x, 0.0, spotAxis.y - camera.z);
+    let heightScale = max(0.1, upward().y - sourceSlope * forward().y);
+    let sourceY = max(topY + 0.18, camera.y
+        + (sourceSlope * dot(axisFromEye, forward()) - dot(axisFromEye, upward())) / heightScale);
+    let closest = dot(spotAxis - camera.xz, ray.xz) / max(dot(ray.xz, ray.xz), 0.0001);
+    let beamPoint = camera + closest * ray;
+    let fall = (sourceY - beamPoint.y) / (sourceY - topY);
+    let coneWidth = mix(0.12, 0.94, clamp(fall, 0.0, 1.0));
+    let radial = length(beamPoint.xz - spotAxis);
+    let haze = exp(-square(radial / coneWidth));
+    let beamEnds = smoothstep(-0.014, 0.055, fall) * (1.0 - smoothstep(0.91, 1.035, fall));
+    let visibleBeam = smoothstep(0.0, 0.35, closest) * smoothstep(0.0, 0.24, distance - closest);
+    color += spotlight * visibleBeam * vec3f(0.19, 0.086, 0.025)
+        * haze * beamEnds * mix(0.91, 0.32, clamp(fall, 0.0, 1.0));
+  }
 
   let vignette = 1.0 - 0.23 * smoothstep(0.38, 1.42, length(in.plane * vec2f(0.73, 0.78)));
   let grain = (hash(in.position.xy) - 0.5) * 0.009;
@@ -581,6 +631,55 @@ struct SceneFragmentOutput {
   }
   let depth = select(1.0, renderDepth(distance * dot(ray, forward())), hitsDisc);
   return SceneFragmentOutput(vec4f(mix(shaded, artClear, select(frame.media.y, 1.0 - frame.entryRing.z, hitsDisc)), 1.0), depth);
+}
+
+@fragment fn sceneFragment(in: SceneOutput) -> SceneFragmentOutput { return sceneShade(in); }
+
+// The scene is one full-screen triangle, so multisampling cannot smooth the disc's outline inside it.
+// A few pixels along the outline are drawn again with every sample worked out on its own.
+struct SceneEdgeOutput {
+  @builtin(position) position: vec4f,
+  @location(0) @interpolate(linear, sample) plane: vec2f,
+}
+
+const edgeSegments = 256u; // Around the disc's top rim, and as many around its bottom rim.
+
+fn discEdge(angle: f32, y: f32) -> vec3f {
+  let at = vec2f(cos(angle), sin(angle)) * frame.sculpture.w * frame.discTransform.yz;
+  return vec3f(at.x + frame.discTransform.x, y, at.y);
+}
+
+@vertex fn sceneEdgeVertex(@builtin(vertex_index) vertex: u32) -> SceneEdgeOutput {
+  let segment = vertex / 6u;
+  let corner = quad[vertex % 6u];
+  let turnStep = tau / f32(edgeSegments);
+  var start: vec3f;
+  var end: vec3f;
+  if (segment < 2u * edgeSegments) {
+    let y = select(topY, bottomY, segment >= edgeSegments);
+    let angle = f32(segment % edgeSegments) * turnStep;
+    start = discEdge(angle, y);
+    end = discEdge(angle + turnStep, y);
+  } else { // The two upright sides, where the eye's line just touches the disc.
+    let viewer = discLocal(eye().xz);
+    let turn = acos(clamp(frame.sculpture.w / max(length(viewer), 0.001), -1.0, 1.0));
+    let angle = atan2(viewer.y, viewer.x) + select(-turn, turn, segment % 2u == 0u);
+    start = discEdge(angle, topY);
+    end = discEdge(angle, bottomY);
+  }
+  let a = project(start);
+  let b = project(end);
+  let halfSize = 0.5 * frame.viewport.yz;
+  let line = (b.xy - a.xy) * halfSize;
+  let along = line / max(length(line), 0.0001);
+  let reach = (along * corner.x + vec2f(-along.y, along.x) * corner.y) * 2.5;
+  let plane = select(a.xy, b.xy, corner.x > 0.0) + reach / halfSize;
+  let behind = min(a.z, b.z) < 0.1;
+  return SceneEdgeOutput(select(vec4f(plane, 0.0, 1.0), vec4f(2.0, 2.0, 0.0, 1.0), behind), plane);
+}
+
+@fragment fn sceneEdgeFragment(in: SceneEdgeOutput) -> SceneFragmentOutput {
+  return sceneShade(SceneOutput(in.position, in.plane));
 }
 
 const quad = array<vec2f, 6>(
@@ -605,6 +704,41 @@ fn discBlocksReflection(floorPoint: vec3f, endpoint: vec3f, disc: f32) -> bool {
   return dot(point, point) <= square(disc);
 }
 
+// The silk around the disc. From the rim it climbs to a wandering crest, folds over and runs outward to
+// the floor; it stands higher at the sides and back, so its wings frame the disc. Returns the height
+// and how close the point is to the crest.
+fn silk(angle: f32, radius: f32, disc: f32, t: f32) -> vec2f {
+  let crest = disc + 1.10 + 0.34 * sin(angle * 3.0 + 0.9 * sin(angle * 2.0 - t * 0.17) + t * 0.16)
+      + 0.13 * sin(angle * 7.0 - t * 0.33);
+  let away = radius - crest;
+  let ridge = exp(-square(away / select(0.95, 0.50, away < 0.0)));
+  let second = exp(-square((away - 1.55 - 0.25 * sin(angle * 4.0 + t * 0.21)) / 0.55));
+  let stand = mix(1.75, 1.0, smoothstep(-0.3, 0.75, sin(angle)))
+      * (0.74 + 0.26 * sin(angle * 2.0 + t * 0.23 + 1.0));
+  let pleat = 0.045 * sin(angle * 23.0 + 3.0 * sin(angle * 5.0 + t * 0.12) + radius * 0.8);
+  let grow = smoothstep(disc + 0.02, disc + 0.55, radius);
+  return vec2f(grow * (stand * (0.40 * ridge + 0.17 * second) + pleat * (0.25 + ridge)), ridge);
+}
+
+fn silkPoint(angle: f32, radius: f32, disc: f32, t: f32) -> vec3f {
+  let fold = silk(angle, radius, disc, t);
+  // The crest leans outward and back along its length, so in places the sheet doubles over itself.
+  let lean = radius + 0.30 * fold.y * sin(angle * 5.0 + t * 0.27) * smoothstep(disc + 0.1, disc + 0.8, radius);
+  // The sheet follows the disc as an open category widens it, and lies lower there, under the cards.
+  return vec3f(cos(angle) * lean * frame.discTransform.y + frame.discTransform.x,
+      0.008 + max(0.0, fold.x) * mix(1.0, 0.55, frame.deckPose.x), sin(angle) * lean * frame.discTransform.z);
+}
+
+fn silkShown(t: f32) -> f32 {
+  // It keeps flowing while a category is open, a little quieter so the words over it stay clear.
+  return smoothstep(5.2, 7.6, t) * mix(1.0, 0.8, frame.deckPose.x);
+}
+
+// Draws grains together into fine strands, so the folds show a grain of their own.
+fn strand(angle: f32, t: f32) -> f32 {
+  return angle + 0.022 * sin(angle * 26.0 + 3.0 * sin(angle * 5.0 + t * 0.11));
+}
+
 fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, depthOnly: bool) -> ParticleOutput {
   let seed = seeds[index];
   let t = frame.viewport.x;
@@ -616,7 +750,9 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
   var p: vec3f;
   var strength: f32;
   var standing = 0.0;
+  var iconScale = 1.0; // Of the icon this grain stands on.
   var landed = 1.0;
+  var onFloor = false;
   var color = mix(gold, paleGold, 0.23 + 0.69 * seed.z);
 
   let ground = seed.w == 3.0;
@@ -697,7 +833,11 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
     let inlet = center + direction * (0.045 + grain * 0.41);
     let strike = inlet + direction * (0.10 + (1.0 - grain) * 0.22);
     let source = rainSource(inlet, grain);
-    let drop = mix(source, vec3f(strike.x, waterHeight(strike, t, flow), strike.y), square(landing));
+    var drop = mix(source, vec3f(strike.x, waterHeight(strike, t, flow), strike.y), square(landing));
+    // The falling column sways like a hanging cloth, and folds of light slide down it.
+    let hang = smoothstep(3.2, 5.4, t) * (1.0 - solo) * (1.0 - square(landing));
+    drop.x += hang * (0.10 * sin(drop.y * 1.9 + t * 1.05) + 0.05 * sin(drop.y * 4.3 + t * 1.7 + spin));
+    let foldLight = mix(1.0, 0.62 + 1.5 * pow(0.5 + 0.5 * sin(drop.y * 2.6 + t * 2.1 + 1.6 * sin(spin * 2.0)), 4.0), hang);
 
     let across = smoothstep(contact, 0.58, age);
     let spill = smoothstep(0.58, 0.77, age);
@@ -714,7 +854,7 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
     landed = smoothstep(contact, contact + 0.035, age);
 
     let glint = 0.68 + 0.32 * sin(t * 7.2 + seed.x * 42.0);
-    let rainLight = (0.51 + 0.79 * grain) * glint * mix(1.0, 0.53, solo);
+    let rainLight = (0.51 + 0.79 * grain) * glint * mix(1.0, 0.53, solo) * foldLight;
     let surfaceLight = 0.15 + 0.33 * grain + 0.16 * flow * waves(surfacePoint, t, flow).y;
     let floorCrest = 0.70 + 0.30 * square(sin(deposit * 9.0 - seed.x * 0.8));
     let nearFloor = smoothstep(0.94, 1.0, spill) * (1.0 - smoothstep(0.14, 0.55, floorReach));
@@ -728,21 +868,27 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
     let fall = smoothstep(0.30, 0.63, age);
     let edgeArrival = contactStart + mix(0.49, 1.02, fall) + 0.14 * seed.y;
     if (t <= edgeArrival) { return hiddenGrain(corner); }
-    let angle = seed.x + t * 0.085 + 0.052 * sin(seed.x * 23.8 + seed.z * 6.4 + age * tau);
+    let home = smoothstep(3.2, 5.4, t) * (1.0 - frame.deckPose.x);
+    let heading = seed.x + t * 0.085 + 0.052 * sin(seed.x * 23.8 + seed.z * 6.4 + age * tau);
+    // Off the rim the grains fall in strands, like silk drawn over the edge.
+    let angle = mix(heading, strand(heading, t), home * smoothstep(0.20, 0.45, age));
     let bearing = vec2f(cos(angle), sin(angle));
     let approach = smoothstep(0.0, 0.31, age);
     let deposit = smoothstep(0.62, 0.90, age);
     let returnUnderneath = smoothstep(0.89, 1.0, age);
     let lobe = 0.60 + 0.40 * square(sin(seed.x * 2.5 + 0.5));
     let carrierRadius = disc * (0.57 + 0.27 * seed.y);
-    let drape = mix(carrierRadius, disc + 0.025, approach) + fall * (0.07 + grain * 0.14);
+    let drape = mix(carrierRadius, disc + 0.025, approach) + fall * (0.07 + grain * 0.14)
+        + home * 0.05 * sin(fall * 3.14159265) * sin(heading * 9.0 - t * 0.9 + fall * 4.0);
     let spread = floorSpread(deposit, grain);
     let floorReach = spread * (0.56 + grain * 1.76) + square(spread) * (0.55 + grain * 0.72);
     let floorRadius = drape + floorReach * lobe;
     let radius = mix(floorRadius, carrierRadius, returnUnderneath);
     let crest = waves(bearing * min(radius, disc - 0.018), t, flow);
     let above = topY + flow * (0.025 + crest.x * mix(1.0, 0.48, approach * (1.0 - returnUnderneath)));
-    let floor = 0.013 + sin(deposit * 3.14159265) * 0.031 * grain;
+    let folds = silk(angle, radius, disc, t) * home * deposit;
+    onFloor = home > 0.0 && deposit > 0.5;
+    let floor = 0.013 + sin(deposit * 3.14159265) * 0.031 * grain + folds.x;
     let sunk = mix(mix(above, floor, fall * fall), -0.064, returnUnderneath);
     let rejoin = smoothstep(0.956, 1.0, age);
     let height = mix(sunk, above, rejoin);
@@ -753,7 +899,8 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
     let curtainLight = gathering * (0.41 + 1.04 * grain);
     let hasLanded = smoothstep(0.62, 0.78, age);
     let nearFloor = hasLanded * (1.0 - smoothstep(0.14, 0.55, floorReach));
-    let floorLight = floorGlint * (0.39 + grain * 0.82) * (1.0 + 0.26 * nearFloor);
+    let floorLight = floorGlint * (0.39 + grain * 0.82) * (1.0 + 0.26 * nearFloor)
+        * mix(1.0, 0.70 + 2.2 * folds.y, home * deposit);
     let fallingLight = mix(mix(surfaceLight, curtainLight, approach), floorLight, hasLanded)
         * (1.0 - smoothstep(0.89, 0.98, age));
     let visible = smoothstep(edgeArrival, edgeArrival + 0.38, t);
@@ -772,9 +919,11 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
     let grain = square(phase);
     let rim = orbit.rim[category];
     let scale = rim.z;
+    iconScale = scale;
     let breathing = sin(wavePattern(figure.xy, clock).x * 9.0 - clock + phase * 7.0);
     let fray = pow(shimmer, 7.0) * (0.028 + 0.10 * smoothstep(0.83, 1.0, phase))
         * (1.0 - 0.63 * focus);
+    let atHome = 1.0 - smoothstep(0.0, 0.26, focusWeight);
     let shapePoint = deckFigure(spinSculpture(seed.xyz, category), category, focus);
     let localDepth = shapePoint.z + fray * breathing;
     let local = rotate(vec2f(shapePoint.x - fray, localDepth) * scale, figure.z);
@@ -789,6 +938,15 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
       let material = solidMaterial(category, seed.w, p, figure, scale, focus);
       strength *= material.w;
       color = material.xyz;
+    }
+    if (atHome > 0.0) {
+      // Grains under the pointer light up; the shape itself never moves.
+      let lit = atHome * iconLight(p, category);
+      let center = vec3f(figure.x, figure.w + sculptureCenterHeight(category) * scale, figure.y);
+      // A few grains at a time flash, each to its own beat, and the wandering light passes over them.
+      let twinkle = pow(max(0.0, sin(t * (1.3 + 2.2 * fract(phase * 17.0)) + phase * 90.0)), 40.0);
+      let sweep = iconSweep(p - center, normalize(eye() - center), category);
+      strength *= 1.0 + 2.0 * lit + atHome * smoothstep(6.6, 8.0, t) * (4.5 * twinkle + 1.1 * sweep);
     }
     let transfer = form * rim.w * (1.0 - smoothstep(0.0, 0.26, selectedWeight() - focus));
     // The same seeds pass through the surface between the small and large
@@ -833,6 +991,7 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
         let destinationPoint = vec3f(point.x, destination.w + detailSample.y * selectedScale, point.y);
         p = mix(p, destinationPoint, gather);
         standing = max(standing, gather);
+        iconScale = mix(iconScale, selectedScale, gather);
         var lit = (0.48 + 1.33 * grain + 0.14 * shimmer) * mix(0.72, 1.0, desktop);
         var tint = mix(gold, paleGold, 0.35 + 0.65 * phase);
         if (lead == 1u || isMesh(lead)) {
@@ -897,7 +1056,7 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
   var center = point.xy;
   var depth = renderDepth(point.z);
   if (reflected) {
-    if (p.y <= 0.04 || intensity <= 0.0) { return hidden; }
+    if (p.y <= 0.04 || onFloor || intensity <= 0.0) { return hidden; }
     let mirror = vec3f(p.x, -p.y, p.z);
     let camera = eye();
     let direction = mirror - camera;
@@ -915,7 +1074,31 @@ fn drawParticle(corner: u32, index: u32, reflected: bool, carrierOnly: bool, dep
   // Choose one screen-space grain radius for the entire scene, independent
   // of particle role, camera depth, or the selected sculpture's scale.
   let pixels = 0.90 * clamp(frame.viewport.z / 770.0, 0.43, 3.5);
-  let footprint = pixels * select(1.0, 1.30, depthOnly);
+  var soften = 1.0;
+  if (seed.w >= 4.0 && standing > 0.0) {
+    let away = normalize(p - eye());
+    if (depthOnly) {
+      // Neighbours on one face lie at almost the same depth. Were they to hide each other, each would
+      // blink as the icon turns, so a grain only hides what is clearly behind the face.
+      depth = renderDepth(project(p + away * iconHideDepth * iconScale).z);
+    } else if (!reflected) {
+      // How closely the grains are packed on screen.
+      // Measured sideways, which looks the same from the front and from above.
+      let beside = project(p + vec3f(globeRadius * iconScale, 0.0, 0.0));
+      let half = 0.5 * length((beside.xy - point.xy) * frame.viewport.yz);
+      let share = clamp(iconSpread * square(half / pixels), iconLeast, 1.0);
+      // Where grains lie many deep, painting every one costs the GPU dearly and adds nothing, since the
+      // brightest grain sets each pixel, so only some of them are drawn, always the same ones.
+      let kept = mix(1.0, min(1.0, iconKeep * share), solid);
+      if (hash(vec2f(f32(index % 9973u) + 3.7, f32(index / 9973u) + 11.3)) > kept) {
+        return hidden;
+      }
+      // As on the large front icon a grain covers its neighbours a little, which closes the bright faces
+      // and lets the brightest grain change less as they move.
+      soften = 1.0 + iconSoften * solid;
+    }
+  }
+  let footprint = pixels * soften * select(1.0, 1.30, depthOnly);
   // The color pass samples the part of each grain that overlaps the pixel.
   let quadRadius = footprint + select(0.5, 0.0, depthOnly);
   let vertex = center + quad[corner] * quadRadius * 2.0 / frame.viewport.yz;
@@ -948,6 +1131,13 @@ fn stripCorner(vertex: u32) -> u32 {
   return vec4f(position, 1.0);
 }
 
+// The large front icon stands on black. This darkens the disc and waves behind each icon's outline, so
+// they do not show grey between its grains. It comes with the icon and leaves as a category opens.
+@fragment fn iconVeilFragment() -> @location(0) vec4f {
+  let formed = smoothstep(sculptureStart + 1.0, sculptureStart + 2.1, frame.viewport.x);
+  return vec4f(0.0, 0.0, 0.0, 0.82 * formed * (1.0 - smoothstep(0.0, 0.35, selectedWeight())));
+}
+
 @fragment fn iconOcclusionFragment() -> @location(0) vec4f {
   return vec4f(0.0);
 }
@@ -957,6 +1147,125 @@ fn projectGrain(corner: u32, point: vec3f, pixels: f32, strength: f32) -> Partic
   let vertex = point.xy + quad[corner] * quadRadius * 2.0 / frame.viewport.yz;
   return ParticleOutput(vec4f(vertex, renderDepth(point.z), 1.0),
       quad[corner] * quadRadius / pixels, mix(gold, paleGold, 0.44), strength, pixels);
+}
+
+struct SilkOutput {
+  @builtin(position) position: vec4f,
+  @location(0) point: vec3f,
+  @location(1) normal: vec3f,
+  @location(2) place: vec2f, // Angle and radius on the sheet.
+  @location(3) crest: f32,
+}
+
+const silkAround = 420u;
+const silkOut = 56u;
+
+@vertex fn silkSheetVertex(@builtin(vertex_index) vertex: u32) -> SilkOutput {
+  let t = frame.viewport.x;
+  let disc = frame.sculpture.w;
+  var out: SilkOutput;
+  if (silkShown(t) <= 0.0) { out.position = vec4f(2.0, 2.0, 0.0, 1.0); return out; }
+  let cell = vertex / 6u;
+  let corner = quad[vertex % 6u] * 0.5 + 0.5;
+  let angle = (f32(cell % silkAround) + corner.x) * tau / f32(silkAround);
+  let along = (f32(cell / silkAround) + corner.y) / f32(silkOut);
+  let radius = disc + 0.02 + 4.6 * along * mix(0.55, 1.0, along);
+  let deck = frame.deckPose.x;
+  var p = vec3f(cos(angle) * radius * frame.discTransform.y + frame.discTransform.x,
+      0.008, sin(angle) * radius * frame.discTransform.z);
+  var normal = vec3f(0.0, 1.0, 0.0);
+  var crest = 0.0;
+  // The home strands stay on a flat plane; the actual particles keep their own trajectories.
+  if (deck > 0.0) {
+    let folded = silkPoint(angle, radius, disc, t);
+    let around = silkPoint(angle + 0.004, radius, disc, t) - folded;
+    let outward = silkPoint(angle, radius + 0.01, disc, t) - folded;
+    p = mix(p, folded, deck);
+    normal = mix(normal, normalize(cross(around, outward)), deck);
+    crest = silk(angle, radius, disc, t).y * deck;
+  }
+  // Kept in clip space, so the GPU trims the sheet cleanly where the camera flies past it.
+  let away = p - eye();
+  let depth = dot(away, forward());
+  let flat = vec2f(away.x / aspect(), dot(away, upward())) * focal();
+  out.position = vec4f(flat + vec2f(frame.deckPose.y, lensShift()) * depth, depth * depth / (max(depth, 0.0) + 1.0), depth);
+  out.point = p;
+  out.normal = normal;
+  out.place = vec2f(angle, radius);
+  out.crest = crest;
+  return out;
+}
+
+// Smooth noise over the sheet that joins up all the way round: `cells` around, and along its length.
+fn silkNoise(angle: f32, along: f32, cells: f32) -> f32 {
+  let at = vec2f(fract(angle / tau) * cells, along);
+  let base = floor(at);
+  let part = at - base;
+  let blend = part * part * (3.0 - 2.0 * part);
+  let next = (base.x + 1.0) % cells;
+  return mix(mix(hash(vec2f(base.x + cells, base.y + 71.5)), hash(vec2f(next + cells, base.y + 71.5)), blend.x),
+      mix(hash(vec2f(base.x + cells, base.y + 72.5)), hash(vec2f(next + cells, base.y + 72.5)), blend.x), blend.y);
+}
+
+// A thin, see-through sheet: threads run outward along it, and it glows where it is seen edge-on, which
+// is what draws the bright line of each fold.
+@fragment fn silkSheetFragment(in: SilkOutput) -> @location(0) vec4f {
+  let t = frame.viewport.x;
+  let disc = frame.sculpture.w;
+  let angle = in.place.x + frame.deckPose.x * 0.05 * sin(in.place.y * 1.1 - t * 0.15 + 3.0 * in.place.x);
+  let radius = in.place.y;
+  let width = fwidth(in.place.x) / tau;
+  let broad = silkNoise(angle, radius * 0.45 - t * 0.16, 38.0);
+  let middle = silkNoise(angle, radius * 0.60 - t * 0.24, 120.0);
+  let fine = mix(silkNoise(angle, radius * 0.50 - t * 0.30, 420.0), 0.5, smoothstep(0.25, 0.8, width * 420.0));
+  let threads = smoothstep(0.24, 0.80, 0.36 * broad + 0.36 * middle + 0.28 * fine);
+  let toEye = normalize(eye() - in.point);
+  // An open category looks straight down on the sheet, where little of it is edge-on; it is lit more evenly.
+  let edge = 1.0 / (1.0 + mix(9.0, 2.2, frame.deckPose.x) * abs(dot(normalize(in.normal), toEye)));
+  let out = smoothstep(disc + 0.02, disc + 0.45, radius) * (1.0 - smoothstep(disc + 1.9, disc + 4.5, radius));
+  // Close to the camera the sheet thins away instead of veiling the view as a category opens.
+  let passing = smoothstep(0.8, 2.6, length(eye() - in.point));
+  var light = silkShown(t) * passing * out * (0.022 + 0.78 * threads * threads * edge + 0.60 * square(edge) * edge * in.crest
+      + 0.15 * in.crest * threads);
+  // Brightness travels outward over the existing sheet, even while the home sheet is flat.
+  let deck = frame.deckPose.x;
+  let reachOut = radius - disc;
+  let bend = 1.05 * sin(angle * 3.0 + 0.9 * sin(angle * 2.0 - t * 0.17) + t * 0.16)
+      + 0.42 * sin(angle * 7.0 - t * 0.33) + 0.16 * sin(angle * 16.0 + t * 0.4);
+  let phase = reachOut * 0.62 - t * 0.15 + mix(0.05, 0.22, deck) * bend;
+  let wave = fract(phase);
+  let front = smoothstep(mix(0.40, 0.30, deck), mix(0.88, 0.94, deck), wave)
+      * (1.0 - smoothstep(mix(0.91, 0.955, deck), 1.0, wave));
+  let line = exp(-square((wave - mix(0.91, 0.95, deck)) / mix(0.042, 0.010, deck)));
+  let lineDetail = mix(1.0 - smoothstep(0.035, 0.105, fwidth(phase)), 1.0, deck);
+  let spread = smoothstep(0.0, 0.18, reachOut) * (1.0 - smoothstep(2.6, 4.4, reachOut));
+  let frontLight = mix(0.035 + 0.19 * threads, 0.07 + 0.42 * threads, deck);
+  let lineLight = mix(0.035 + 0.105 * threads, 0.14 + 0.34 * threads, deck);
+  light += silkShown(t) * passing * spread * (front * frontLight + line * lineDetail * lineLight);
+  let tint = mix(vec3f(1.0, 0.43, 0.13), vec3f(1.0, 0.66, 0.34), clamp(light * 1.5, 0.0, 1.0));
+  let dither = (hash(in.position.xy * 0.731) - 0.5) / 255.0;
+  return vec4f(max(vec3f(0.0), tint * light + dither), light);
+}
+
+// A few loose grains ride the silk and lift off it.
+@vertex fn silkVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
+  let corner = stripCorner(vertex);
+  let t = frame.viewport.x;
+  let disc = frame.sculpture.w;
+  let shown = silkShown(t);
+  if (shown <= 0.0) { return hiddenGrain(corner); }
+  let seed = f32(index);
+  let grain = hash(vec2f(seed + 0.8, 4.2));
+  let lap = fract(hash(vec2f(seed + 6.7, 1.9)) + t * mix(0.012, 0.030, grain));
+  let angle = hash(vec2f(seed + 3.1, 8.4)) * tau;
+  var p = silkPoint(angle, disc + 0.15 + 4.2 * lap, disc, t);
+  let lift = hash(vec2f(seed + 2.3, 5.6));
+  p.y += 0.02 + 0.9 * square(square(lift)) * (0.6 + 0.4 * sin(t * 0.5 + seed));
+  if (dot(p - eye(), forward()) <= 0.3) { return hiddenGrain(corner); }
+  let pixels = 0.90 * clamp(frame.viewport.z / 770.0, 0.43, 3.5);
+  let glint = 0.5 + 0.5 * sin(t * (0.8 + 1.7 * grain) + seed * 2.1);
+  return projectGrain(corner, project(p), pixels, shown * (0.12 + 0.75 * grain * grain * glint)
+      * smoothstep(0.0, 0.1, lap) * (1.0 - smoothstep(0.7, 1.0, lap)));
 }
 
 override ringLeadSeconds: f32;
@@ -1331,7 +1640,7 @@ fn ringForm(design: f32, shape: f32, shapeStart: f32, seed: vec2f, r: vec4f, orb
   let pixels = (0.52 + 0.66 * square(r.z) + 0.22 * (1.0 - smoothstep(0.25, 3.5, depth)))
     * clamp(frame.viewport.z / height, 0.68, 2.35);
   var output = projectGrain(corner, vec3f(position, max(0.06, depth)), pixels, light);
-  output.tint = mix(vec3f(0.62, 0.42, 0.23), paleGold, 0.33 + 0.61 * square(r.z));
+  output.tint = mix(vec3f(0.74, 0.40, 0.20), paleGold, 0.33 + 0.61 * square(r.z));
   return output;
 }
 
@@ -1440,7 +1749,7 @@ fn plateAmplitude(p: vec2f, t: f32) -> f32 {
     * smoothstep(0.05, 0.2, depth);
   let pixels = (0.45 + 0.4 * grain) * grainScale();
   var output = projectGrain(corner, vec3f(position, depth), pixels, light);
-  output.tint = mix(vec3f(0.62, 0.42, 0.23), paleGold, 0.4 + 0.5 * grain);
+  output.tint = mix(vec3f(0.74, 0.40, 0.20), paleGold, 0.4 + 0.5 * grain);
   return output;
 }
 
@@ -1638,23 +1947,28 @@ fn restWall(direction: vec2f, radius: f32) -> vec3f {
   let light = 2.1 * (0.2 + 0.4 * settle + 2.0 * flash) * thin * near * appear;
   let pixels = 0.8 * grainScale();
   var output = projectGrain(corner, wall, pixels, light);
-  output.tint = mix(vec3f(0.62, 0.42, 0.23), paleGold, 0.5 + 0.5 * roll.w);
+  output.tint = mix(vec3f(0.74, 0.40, 0.20), paleGold, 0.5 + 0.5 * roll.w);
   return output;
 }
 
 // On the disc itself, ones and zeros are written along the groove rings, the outermost ring
 // first, like a record being cut. Each digit is a three-by-five pixel glyph made of grains; a
-// freshly written digit glows for a moment. The line of words across the middle stays clear.
+// freshly written digit glows for a moment. The rings open on both
+// sides of the words: every ring is an upper and a lower half circle of whole digits, their ends level
+// with the top and bottom of the words. All rings hold the same number, so digits also line up as spokes.
 const codeRings = 4u; // Only the outer four grooves, so the disc keeps some room.
-const codeStep = 0.062; // Digit spacing along a ring, in disc radii.
 const codeDot = 0.012; // Glyph pixel spacing, in disc radii.
 
 fn codeRing(k: u32) -> f32 {
-  return 0.92 - 0.085 * f32(k);
+  return 0.94 - 0.078 * f32(k);
 }
 
+const codeArcDigits = 39u; // Odd, so one digit stands exactly at the top and one at the bottom.
+const codeHalfWidth = 0.018; // Half a digit, in disc radii.
+const codePitch = 0.045; // The closest two digits may stand, in disc radii.
+
 fn codeCount(k: u32) -> u32 {
-  return u32(floor(tau * codeRing(k) / codeStep));
+  return 2u * codeArcDigits;
 }
 
 const codeWriteSeconds = 3.0;
@@ -1704,23 +2018,33 @@ fn codeRingDone(k: u32) -> f32 {
   let written = 12.2 + codeWriteSeconds * f32(glyph) / f32(total);
   let appear = smoothstep(written, written + 0.12, t) * (1.0 - smoothstep(16.0, 16.8, t));
   let fresh = 1.0 - smoothstep(written, written + 0.7, t);
-  // Clockwise from the top, turning slowly with the record.
-  let angle = 0.25 * tau - tau * (f32(slot) + 0.5) / f32(codeCount(ring)) - 0.03 * t;
+  // Clockwise: the upper arc from left to right, then the lower one back. Every ring ends at the same
+  // height, the edge of the words' letters, and the arcs hold still so no digit drifts across it.
+  let disc = discOnScreen();
+  let discReach = disc.z;
+  let reachPx = discReach * 0.5 * frame.media.w;
+  let opening = clamp(frame.globeTouch.w / reachPx, 0.06, 0.4);
+  let edge = asin((opening + codeHalfWidth) / codeRing(ring));
+  // Two lines of words shorten the arcs; a ring whose digits would then run together is left out.
+  if (codeRing(ring) * (0.5 * tau - 2.0 * edge) / f32(codeArcDigits - 1u) < codePitch) {
+    return hidden;
+  }
+  let along01 = f32(slot % codeArcDigits) / f32(codeArcDigits - 1u);
+  let angle = 0.5 * tau * (1.0 - f32(slot / codeArcDigits)) - mix(edge, 0.5 * tau - edge, along01);
   let radial = vec2f(cos(angle), sin(angle));
   let along = vec2f(radial.y, -radial.x);
   let column = f32(pixel % 3u) - 1.0;
   let row = 2.0 - f32(pixel / 3u);
   let p = radial * codeRing(ring) + (along * column + radial * row) * codeDot;
-  let disc = discOnScreen();
-  let discReach = disc.z;
-  // The words are set in CSS pixels, so their clearing is measured in pixels too: the longest
-  // line's half width and half height at the size styles.css gives it, plus a little room.
-  // Narrow screens break the line in two.
+  // A ring shows whole or not at all: the words, in CSS pixels, have to fit inside it. The outer two
+  // always show; where the words are wider than the disc, whole digits step aside and none is cut.
+  let inner = (codeRing(ring) - 3.0 * codeDot) * reachPx;
+  let halfWords = frame.entryRing.w + 3.0;
+  let fits = smoothstep(halfWords - 4.0, halfWords, inner);
+  let center = radial * codeRing(ring) * reachPx;
   let fontPx = clamp(min(0.036 * frame.media.z, 0.056 * frame.media.w), 28.0, 52.0);
-  let wordsPx = vec2f(5.6 * fontPx, select(0.8, 1.45, frame.media.z <= 600.0) * fontPx);
-  let offsetPx = vec2f(p.x * discReach / aspect(), p.y * discReach) * 0.5 * frame.media.zw;
-  let clearWords = max(smoothstep(wordsPx.y, wordsPx.y + 6.0, abs(offsetPx.y)),
-    smoothstep(wordsPx.x, wordsPx.x + 10.0, abs(offsetPx.x)));
+  let aside = step(fontPx, abs(center.y)) + step(halfWords + 4.0 * codeDot * reachPx, abs(center.x));
+  let clearWords = max(fits, select(0.0, min(1.0, aside), ring < 2u));
   let position = disc.xy + vec2f(p.x * discReach / aspect(), p.y * discReach);
   let light = (2.4 + 3.0 * fresh) * appear * clearWords;
   let pixels = 1.0 * grainScale();
@@ -2272,12 +2596,23 @@ fn particleGlow(in: ParticleOutput) -> f32 {
   return vec4f(in.tint * glow, glow);
 }
 
-@fragment fn iconColorFragment(in: ParticleOutput) -> @location(0) vec4f {
+// The opening's grains: faint ones come up by about double and bright ones less, so they do not blur white.
+@fragment fn openingFragment(in: ParticleOutput) -> @location(0) vec4f {
   let glow = particleGlow(in);
-  let radius = dot(in.sprite, in.sprite);
-  let shoulder = smoothstep(0.06, 0.24, radius) * (1.0 - smoothstep(0.35, 1.0, radius));
-  let light = 1.32 * glow + 0.045 * shoulder * in.strength;
-  return vec4f(in.tint * light, glow);
+  let light = 2.1 * glow / (1.0 + 0.35 * glow);
+  return vec4f(in.tint * light, light);
+}
+
+// Icons are drawn as the large front icon is (develop in renderer.js): each pixel takes its brightest
+// grain rather than the sum, and a grain past full light pales toward a warm white, never to white.
+const iconFull = vec3f(1.0, 0.86, 0.71);
+const iconExposure = 1.6;
+
+@fragment fn iconColorFragment(in: ParticleOutput) -> @location(0) vec4f {
+  let light = iconExposure * particleGlow(in);
+  let past = clamp((light - 1.0) * 0.6, 0.0, 1.0);
+  let level = min(1.0, light);
+  return vec4f(mix(in.tint, iconFull, past) * level, level);
 }
 
 @fragment fn flowFragment(in: ParticleOutput) -> @location(0) vec4f {
@@ -2305,5 +2640,5 @@ struct LabelOutput {
 @fragment fn labelFragment(in: LabelOutput) -> @location(0) vec4f {
   let opacity = textureSample(labelAtlas, labelSampler, in.uv).a * in.opacity;
   if (opacity < 0.075) { discard; }
-  return vec4f(vec3f(0.824, 0.773, 0.69) * opacity, opacity);
+  return vec4f(vec3f(1.0, 0.965, 0.89) * opacity, opacity);
 }
