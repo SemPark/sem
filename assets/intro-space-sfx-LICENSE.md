@@ -1,6 +1,6 @@
 # SEM Studio intro space effects
 
-`intro-space-sfx.mp3` contains edited excerpts from these CC0 1.0 recordings.
+`intro-space-sfx.mp3` and `intro-space-detail-sfx.mp3` contain edited excerpts from these CC0 1.0 recordings.
 
 | Recording | Contributor | Source |
 | --- | --- | --- |

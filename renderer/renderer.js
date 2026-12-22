@@ -417,18 +417,20 @@
     const story = stage.querySelector('.stage-story');
     const storyTiming = { lead: ringLeadSeconds, pass: ringPassSeconds, count: ringCount, hold: overheadHoldSeconds };
     const approachDuration = artDuration + overheadHoldSeconds;
-    // Chapter entrances in design time, matching mediaArtVertex in resonance.wgsl.
+    // The audio markers use the same design clock as the particle chapters.
+    const fromDesignTime = (seconds) => ringLeadSeconds + seconds * ringPassSeconds / designPassSeconds;
+    const soundDetailGain = 0.5;
     const openingSoundCues = [
       [0.025, 'open'],
       ...[[-0.25, 'sand'], [3.6, 'network'], [7.9, 'play'], [11.8, 'grooves'], [16, 'film']]
-        .map(([at, cue]) => [ringLeadSeconds + at * ringPassSeconds / designPassSeconds, cue]),
+        .map(([at, cue]) => [fromDesignTime(at), cue]),
       ...[0.35, 0.70].map(lag => [ringLeadSeconds + (ringCount - 1 + lag) * ringPassSeconds, 'filmTrail']),
       [artDuration, 'overhead'],
       [approachDuration, 'fall'],
     ];
     // The first four ring planes accelerate as they approach the frame edge (mediaRushDepth).
-    const ringEdgeRush = [0.7, 0.35, 0.5, 0.25];
-    for (const [index, rush] of ringEdgeRush.entries()) {
+    const ringRush = [0.7, 0.35, 0.5, 0.25, 2.2];
+    for (const [index, rush] of ringRush.slice(0, -1).entries()) {
       const pastFrame = 2 / (1 + Math.sqrt(1 + 4 * rush));
       openingSoundCues.push([ringLeadSeconds + (index + pastFrame) * ringPassSeconds, 'ringPass', index]);
     }
@@ -437,13 +439,30 @@
     for (const [index, offset] of lineLandings.entries()) {
       openingSoundCues.push([ringLeadSeconds + index * ringPassSeconds + 0.6 + offset, 'textForm', index]);
     }
-    openingSoundCues.push([ringLeadSeconds + 19.4 * ringPassSeconds / designPassSeconds, 'filmStretch']);
-    openingSoundCues.sort(([a], [b]) => a - b);
+    // Tone onset and the five changes of shape on the vibrating sand plate.
+    [0.62, 1.4, 2.3, 3.2, 4.1, 5.0].forEach((at, index) => {
+      openingSoundCues.push([fromDesignTime(at), 'sandTone', index, undefined, soundDetailGain]);
+    });
+    // The digits send an outward pulse as each of the four groove rings finishes.
+    openingSoundCues.push([fromDesignTime(12.2), 'codeDigit', undefined, undefined, soundDetailGain]);
+    // This build writes 320 digits in unequal rings, from the widest to the narrowest.
+    [93, 177, 253, 320].forEach((written, ring) => {
+      openingSoundCues.push([fromDesignTime(12.2 + 3 * written / 320), 'codePulse', ring, undefined, soundDetailGain]);
+    });
+    // The ring gate advances twice a second until it leaves the view. The wall strips
+    // then accelerate: filmScroll(t) crosses film frames 3, 6 and 10 at these design times.
+    for (let frameIndex = 1; frameIndex <= 4; frameIndex++) {
+      openingSoundCues.push([fromDesignTime(16) + frameIndex * 0.5, 'filmTick', frameIndex - 1, undefined, soundDetailGain]);
+    }
+    [18.3972, 18.8434, 19.1988].forEach((at, index) => {
+      openingSoundCues.push([fromDesignTime(at), 'filmTick', index + 4, undefined, soundDetailGain]);
+    });
+    openingSoundCues.push([fromDesignTime(19.4), 'filmStretch'],
+      [fromDesignTime(20.30), 'logoGrains', undefined, undefined, soundDetailGain]);
     const descentSoundCues = [
       [0.72, 'touch'], [1.44, 'edgeSpill'], [2.46, 'settle'], [3.45, 'ripple'],
-      [4.65, 'gather'], [captionTime, 'menu'],
+      [4.65, 'gather'], [6.35, 'iconResolve', soundDetailGain], [captionTime, 'menu'],
     ];
-    let lastPixelSound = -Infinity;
     const signatureSoundCues = [[0.5, 'logoName'], [0.9, 'logoLine']]; // Matches the two CSS delays.
     let signatureSoundTime;
     let elapsed = stage.dataset.entry === 'skipped' ? introDuration : 0;
@@ -620,6 +639,37 @@
     let starActive = false;
     let restActive = false;
     let playState = null;
+    const playImpacts = [];
+
+    function projectPlayImpact(x, y, time, aspect) {
+      // These are the same lane depths and screen coordinates used by playWall and playVertex.
+      const focal = 1.58;
+      const framing = focal / (0.67 * Math.min(1, aspect));
+      const exit = focal * 0.94 / Math.hypot(aspect, 1) - 0.04;
+      const spacing = framing - exit;
+      const progress = (time - ringLeadSeconds) / ringPassSeconds;
+      function depthAt(lane) {
+        const index = Math.floor(lane);
+        const past = Math.max(0, progress - lane);
+        const rush = ringRush[index] + (ringRush[index + 1] - ringRush[index]) * (lane - index);
+        return framing + spacing * (lane - progress - rush * past * past);
+      }
+      const distance = Math.hypot(x, y);
+      const wall = depthAt(3 - 0.9 * (distance - 1.08) / 0.47);
+      const home = depthAt(3);
+      if (wall < 0.05 || home < 0.05) return;
+      const next = depthAt(2);
+      const limit = next > 0.08 ? 0.97 * home / next : 100;
+      const strength = (1 - ease(limit - 0.08, limit, 1.1 * home / wall)) * ease(0.05, 0.2, wall);
+      const scale = 1.1 * focal / (distance * wall);
+      const px = x * scale / aspect;
+      const py = y * scale;
+      if (strength <= 0.05 || Math.max(Math.abs(px), Math.abs(py)) > 1.025) return;
+      const nearWall = distance > 1.24;
+      const level = (nearWall ? 0.88 : 0.72) * Math.min(1, strength * 2);
+      return { cue: nearWall ? 'pixelSpark' : 'pixelFar', pan: Math.max(-0.86, Math.min(0.86, px)), level };
+    }
+
     function sparkAt(x, y, time) {
       // A burst of pixels flying out from the hit point; the oldest sparks make room.
       for (let k = 0; k < 10; k++) {
@@ -641,7 +691,6 @@
         };
       }
       playCells.fill(0);
-      let firstImpactX;
       playState.balls.forEach((ball, index) => {
         if (time < ball.born) return;
         ball.angle += ball.turn * step;
@@ -654,8 +703,9 @@
         if ((ball.radius < 1.1 && ball.swing < 0) || (ball.radius > 1.38 && ball.swing > 0)) {
           ball.swing = -ball.swing;
           const impactX = x();
-          sparkAt(impactX, y(), time);
-          firstImpactX ??= impactX;
+          const impactY = y();
+          sparkAt(impactX, impactY, time);
+          playImpacts.push([impactX, impactY]);
         }
         ball.trail.push([x(), y()]);
         if (ball.trail.length > playTrail - 1) ball.trail.shift();
@@ -676,7 +726,6 @@
         const y = Math.round(spark.y / pixel) * pixel;
         playCells.set([x, y, spark.life, 0.035], (playBalls * playTrail + index) * 4);
       });
-      return firstImpactX;
     }
     function buildWeb() {
       let seed = 0x5e3d;
@@ -739,6 +788,18 @@
         if (closest === -1 || distance(index, closest) > 0.24) return;
         joined.add(Math.min(index, closest) + ':' + Math.max(index, closest));
         links.push([index, closest, Math.max(reached(index), reached(closest)) + 0.2, 0]);
+      });
+      // Follow three actual stages of the spanning tree rather than sonifying every grain.
+      [0.22, 0.53, 0.82].forEach((share, index) => {
+        const atHop = Math.max(1, Math.round(deepest * share));
+        const node = hops.findIndex((hop) => hop === atHop);
+        if (node === -1 || parent[node] === -1) return;
+        const source = parent[node];
+        const pan = (point) => 0.55 * point[0] / Math.hypot(point[0], point[1]);
+        openingSoundCues.push(
+          [fromDesignTime(reached(source) + 0.32), 'webLink', index, pan(nodes[source]), soundDetailGain],
+          [fromDesignTime(reached(node) + 0.25), 'webNode', index, pan(nodes[node]), soundDetailGain],
+        );
       });
       return { data: new Float32Array([...nodes, ...links].flat()), links: links.length };
     }
@@ -1760,6 +1821,7 @@
         entries: [{ binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } }],
       });
       const web = buildWeb();
+      openingSoundCues.sort(([a], [b]) => a - b);
       const webBuffer = device.createBuffer({ size: web.data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       device.queue.writeBuffer(webBuffer, 0, web.data);
       const webLayout = device.createBindGroupLayout({
@@ -2012,14 +2074,9 @@
         } else {
           lineKey = '';
         }
-        let pixelSoundPan;
+        playImpacts.length = 0;
         if (playActive) {
-          const impactX = stepPlay(sandTime, Math.min(designDelta, 1 / 30));
-          // The remaining sparks sit behind the tools chapter after its ring arrives.
-          if (impactX !== undefined && sandTime < 3 * designPassSeconds && sandTime - lastPixelSound >= 0.55) {
-            pixelSoundPan = Math.max(-0.62, Math.min(0.62, impactX * 0.45));
-            lastPixelSound = sandTime;
-          }
+          stepPlay(sandTime, Math.min(designDelta, 1 / 30));
           device.queue.writeBuffer(groups.playBuffer, 0, playCells);
         } else {
           playState = null;
@@ -2051,10 +2108,14 @@
         const sound = globalThis.portfolioIntroSound;
         if (sound && !reduced && !location.hash && stage.dataset.entry === 'entered') {
           if (approachStep > 0) {
-            for (const [at, cue, variant] of openingSoundCues) {
-              if (previousApproachTime < at && approachTime >= at) sound.play(cue, variant);
+            for (const [at, cue, variant, pan, level] of openingSoundCues) {
+              if (previousApproachTime < at && approachTime >= at) sound.play(cue, variant, pan, level);
             }
-            if (pixelSoundPan !== undefined) sound.play('pixelSpark', undefined, pixelSoundPan);
+            if (playImpacts.length) {
+              const onscreen = playImpacts.map(([x, y]) => projectPlayImpact(x, y, approachTime, w / h)).filter(Boolean);
+              const overlap = onscreen.length > 1 ? Math.SQRT1_2 : 1;
+              for (const impact of onscreen) sound.play(impact.cue, undefined, impact.pan, impact.level * overlap);
+            }
             const beat = story?.dataset.beat;
             if (beat !== previousBeat) {
               if (/^[0-4]$/.test(previousBeat)) sound.play('textOut', Number(previousBeat));
@@ -2074,8 +2135,8 @@
             }
           }
           if (approachTime >= approachDuration && previousIntroTime < captionTime) {
-            for (const [at, cue] of descentSoundCues) {
-              if (previousIntroTime < at && time >= at) sound.play(cue);
+            for (const [at, cue, level] of descentSoundCues) {
+              if (previousIntroTime < at && time >= at) sound.play(cue, undefined, undefined, level);
             }
           }
         }

@@ -20,24 +20,33 @@
     textForm: [13.130, 0.830],
     textOut: [14.110, 1.030],
     ringPass: [15.290, 1.420],
-    pixelSpark: [16.860, 0.560],
-    filmStretch: [17.570, 1.260],
-    overhead: [18.980, 2.860],
-    signature: [21.990, 2.700],
-    logoName: [24.840, 1.060],
-    logoLine: [26.050, 0.800],
-    logoOut: [27.000, 1.560],
-    fall: [28.710, 3.260],
-    touch: [32.120, 1.260],
-    edgeSpill: [33.530, 1.390],
-    settle: [35.070, 2.110],
-    ripple: [37.330, 1.520],
-    gather: [39.000, 1.710],
-    menu: [40.860, 1.370],
+    pixelSpark: [16.860, 0.500],
+    pixelFar: [17.510, 0.430],
+    sandTone: [18.090, 0.780],
+    webNode: [19.020, 0.430],
+    webLink: [19.600, 0.720],
+    codeDigit: [20.470, 0.380],
+    codePulse: [21.000, 0.660],
+    filmTick: [21.810, 0.350],
+    logoGrains: [22.310, 0.840],
+    iconResolve: [23.300, 0.910],
+    filmStretch: [24.360, 1.260],
+    overhead: [25.770, 2.860],
+    signature: [28.780, 2.700],
+    logoName: [31.630, 1.060],
+    logoLine: [32.840, 0.800],
+    logoOut: [33.790, 1.560],
+    fall: [35.500, 3.260],
+    touch: [38.910, 1.260],
+    edgeSpill: [40.320, 1.390],
+    settle: [41.860, 2.110],
+    ripple: [44.120, 1.520],
+    gather: [45.790, 1.710],
+    menu: [47.650, 1.370],
   };
   // Download in the background so the effect can start on its first visual frame.
   const sampleRequest = location.protocol === 'file:' ? null
-    : fetch('assets/intro-space-sfx.mp3', { priority: 'low' })
+    : fetch('assets/intro-space-detail-sfx.mp3', { priority: 'low' })
       .then(response => response.ok ? response.arrayBuffer() : null)
       .catch(() => null);
   let enabled = false;
@@ -175,36 +184,45 @@
     ringPass: 'grooves', pixelSpark: 'network', overhead: 'open',
     logoName: 'network', logoLine: 'network', logoOut: 'grooves',
     touch: 'play', edgeSpill: 'sand', ripple: 'grooves', gather: 'grooves', menu: 'signature',
+    pixelFar: 'network', sandTone: 'sand', webNode: 'network', webLink: 'network',
+    codeDigit: 'network', codePulse: 'grooves', filmTick: 'film', logoGrains: 'network', iconResolve: 'grooves',
   };
   const textRates = [0.96, 1.014, 0.99, 1.045, 0.973];
 
-  function playSample(range, at, variant, pan) {
+  function playSample(range, at, variant, pan, level) {
     const source = context.createBufferSource();
     source.buffer = sampleBuffer;
     if (variant !== undefined) source.playbackRate.value = textRates[variant % textRates.length];
     const position = pan === undefined ? null : context.createStereoPanner?.();
+    const levelNode = level === 1 ? null : context.createGain();
+    const target = levelNode ?? sampleOutput;
+    if (levelNode) {
+      levelNode.gain.value = level;
+      levelNode.connect(sampleOutput);
+    }
     if (position) {
       position.pan.value = pan;
-      source.connect(position).connect(sampleOutput);
+      source.connect(position).connect(target);
     } else {
-      source.connect(sampleOutput);
+      source.connect(target);
     }
     source.onended = () => {
       source.disconnect();
       position?.disconnect();
+      levelNode?.disconnect();
       voices.delete(source);
     };
     source.start(at, range[0], range[1]);
     voices.add(source);
   }
 
-  function play(name, variant, pan) {
+  function play(name, variant, pan, level = 1) {
     if (!enabled || context?.state !== 'running' || document.hidden) return;
     try {
       const at = context.currentTime;
       const range = sampleRanges[name];
       // A slow or failed sample load never queues old sounds.
-      if (sampleBuffer && range) playSample(range, at, variant, pan);
+      if (sampleBuffer && range) playSample(range, at, variant, pan, level);
       else cues[fallback[name] ?? name]?.(at);
     } catch { stop(); }
   }
