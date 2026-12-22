@@ -417,6 +417,14 @@
     const story = stage.querySelector('.stage-story');
     const storyTiming = { lead: ringLeadSeconds, pass: ringPassSeconds, count: ringCount, hold: overheadHoldSeconds };
     const approachDuration = artDuration + overheadHoldSeconds;
+    // Chapter entrances in design time, matching mediaArtVertex in resonance.wgsl.
+    const openingSoundCues = [
+      [0.025, 'open'],
+      ...[[-0.25, 'sand'], [3.6, 'network'], [7.9, 'play'], [11.8, 'grooves'], [16, 'film']]
+        .map(([at, cue]) => [ringLeadSeconds + at * ringPassSeconds / designPassSeconds, cue]),
+      [approachDuration, 'fall'],
+    ];
+    let signatureSoundPlayed = false;
     let elapsed = stage.dataset.entry === 'skipped' ? introDuration : 0;
     let approachTime = 0;
     // Sand for the first chapter, stepped on the GPU only while it can be seen.
@@ -1850,6 +1858,8 @@
       lastTimestamp = now;
       const delta = Math.min(frameTime / 1000, 0.10);
       if (reduced || location.hash) approaching = false;
+      const previousApproachTime = approachTime;
+      const previousIntroTime = elapsed;
       const approachStep = approaching ? Math.min(delta, approachDuration - approachTime) : 0;
       approachTime += approachStep;
       if (approachTime >= approachDuration) approaching = false;
@@ -2006,6 +2016,21 @@
         pass = null;
         device.queue.submit([encoder.finish()]);
         if (stage.dataset.renderer !== 'webgpu') stage.dataset.renderer = 'webgpu';
+        const sound = globalThis.portfolioIntroSound;
+        if (sound && !reduced && !location.hash && stage.dataset.entry === 'entered') {
+          if (approachStep > 0) {
+            for (const [at, cue] of openingSoundCues) {
+              if (previousApproachTime < at && approachTime >= at) sound.play(cue);
+            }
+            if (!signatureSoundPlayed && story?.dataset.beat === 'signature') {
+              signatureSoundPlayed = true;
+              sound.play('signature');
+            }
+          }
+          if (approachTime >= approachDuration && previousIntroTime < 2.46 && time >= 2.46) {
+            sound.play('settle');
+          }
+        }
       } catch (error) {
         useFallback();
         console.warn('SEM GPU renderer:', error.message);

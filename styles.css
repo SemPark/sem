@@ -1457,6 +1457,13 @@ video.project-detail-cover,
   position: absolute;
   inset: max(12px, env(safe-area-inset-top)) calc(max(12px, env(safe-area-inset-right)) + 68px) auto auto;
 }
+.stage-sound--outside {
+  position: fixed;
+  inset: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) auto auto;
+}
+.project-detail .stage-sound--outside {
+  inset: max(12px, env(safe-area-inset-top)) auto auto max(12px, env(safe-area-inset-left));
+}
 .stage-language, .stage-sound {
   z-index: 6;
   display: inline-flex;
@@ -1467,7 +1474,7 @@ video.project-detail-cover,
   padding: 0 10px;
   border: 0;
   background: none;
-  color: var(--entry-ink);
+  color: var(--entry-ink, var(--ink));
   font: 600 10px/1 Inter, system-ui, sans-serif;
   letter-spacing: .12em;
   pointer-events: auto;

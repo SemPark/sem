@@ -746,7 +746,7 @@ let lastEntranceLink;
 let previewIndex = -1;
 
 function finishEntry(destination) {
-  if (destination !== 'entered') stopIntroMusic();
+  if (destination !== 'entered') cancelIntroEffects();
   stage.dataset.entry = destination;
   opening.inert = true;
   stageNavigation.inert = false;
@@ -755,42 +755,72 @@ function finishEntry(destination) {
 
 const enterButton = opening.querySelector('.stage-entry-enter');
 const introMusic = stage.querySelector('.stage-intro-music');
-const soundButton = stage.querySelector('.stage-sound');
-let introSound = true;
+const soundButtons = document.querySelectorAll('.stage-sound');
+const introEffects = globalThis.portfolioIntroSound;
+let backgroundEnabled = true;
+let soundStarted = false;
+let effectsAllowed = false;
 let entryQueued = false;
 
-function setIntroSound(enabled) {
-  introSound = enabled;
-  soundButton.setAttribute('aria-pressed', String(enabled));
-  soundButton.textContent = enabled ? 'Sound on' : 'Sound off';
+function syncSoundButtons() {
+  const waiting = stage.dataset.entry === 'waiting' && !entrance.hidden;
+  const enabled = backgroundEnabled && (soundStarted || waiting);
+  for (const button of soundButtons) {
+    button.setAttribute('aria-pressed', String(enabled));
+    button.textContent = enabled ? 'Sound on' : 'Sound off';
+  }
 }
 
-function playIntroMusic() {
-  if (!introSound || soundButton.hidden) return;
+function playBackgroundSound() {
+  soundStarted = true;
+  syncSoundButtons();
+  if (!backgroundEnabled) return;
+  if (effectsAllowed && !reduceMotion.matches) introEffects?.arm();
   if (!introMusic.hasAttribute('src')) introMusic.src = introMusic.dataset.src;
-  introMusic.play().catch((error) => {
-    if (error.name !== 'AbortError') setIntroSound(false);
+  else if (introMusic.error) introMusic.load();
+  if (introMusic.paused) {
+    introMusic.play().catch((error) => {
+      if (error.name !== 'AbortError' && !effectsAllowed) silenceBackgroundSound();
+    });
+  }
+}
+
+function silenceBackgroundSound() {
+  backgroundEnabled = false;
+  introMusic.pause();
+  introEffects?.stop();
+  syncSoundButtons();
+}
+
+function cancelIntroEffects() {
+  effectsAllowed = false;
+  introEffects?.stop();
+}
+
+for (const button of soundButtons) {
+  button.addEventListener('pointerdown', (event) => event.stopPropagation());
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (stage.dataset.entry === 'waiting' && !entrance.hidden && !soundStarted) {
+      backgroundEnabled = !backgroundEnabled;
+      syncSoundButtons();
+    } else if (backgroundEnabled && soundStarted) {
+      silenceBackgroundSound();
+    } else {
+      backgroundEnabled = true;
+      playBackgroundSound();
+    }
   });
 }
-
-function stopIntroMusic() {
-  introMusic.pause();
-  if (introMusic.hasAttribute('src')) introMusic.currentTime = 0;
-  soundButton.hidden = true;
-}
-
-soundButton.addEventListener('pointerdown', (event) => event.stopPropagation());
-soundButton.addEventListener('click', (event) => {
-  event.stopPropagation();
-  setIntroSound(!introSound);
-  if (!introSound) introMusic.pause();
-  // An Enter click may still be waiting for the renderer.
-  else if (stage.dataset.entry !== 'waiting' || entryQueued) playIntroMusic();
-});
-introMusic.addEventListener('ended', stopIntroMusic);
-introMusic.addEventListener('error', () => setIntroSound(false));
 window.addEventListener('pagehide', () => {
-  if (introMusic.hasAttribute('src')) stopIntroMusic();
+  if (soundStarted) silenceBackgroundSound();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) introEffects?.stop();
+  else if (backgroundEnabled && effectsAllowed && !reduceMotion.matches) introEffects?.arm();
+});
+reduceMotion.addEventListener('change', () => {
+  if (reduceMotion.matches) cancelIntroEffects();
 });
 
 function waitForRenderer() {
@@ -807,8 +837,9 @@ function waitForRenderer() {
 
 async function enterPortfolio() {
   if (stage.dataset.entry !== 'waiting' || entryQueued) return;
-  // Request playback within the Enter gesture, before waiting for the renderer.
-  playIntroMusic();
+  // Unlock the background track and visual cues in the Enter gesture.
+  effectsAllowed = stage.dataset.renderer !== 'fallback';
+  playBackgroundSound();
   if (stage.dataset.renderer === 'pending') {
     entryQueued = true;
     enterButton.disabled = true;
@@ -834,11 +865,12 @@ stage.querySelectorAll('.stage-entry-skip').forEach((button) => {
   button.addEventListener('click', () => {
     entrance.focus({ preventScroll: true });
     finishEntry('skipped');
+    if (!soundStarted) playBackgroundSound();
   });
 });
 
 function showPreview(index, restoreFocus = false) {
-  if (index !== -1) stopIntroMusic();
+  if (index !== -1) cancelIntroEffects();
   const previous = previewIndex;
   previewIndex = index;
   const music = stageLinks[index]?.hash === '#music';
@@ -926,8 +958,9 @@ function showCategory(index, focus = false) {
   footer.hidden = index === -1;
   if (index !== -1) {
     if (stage.dataset.entry === 'waiting' || stage.dataset.entry === 'entering') finishEntry('bypassed');
-    else stopIntroMusic();
+    else cancelIntroEffects();
   }
+  syncSoundButtons();
   if (detail.open) detail.close();
   if (index !== -1 && previewIndex !== -1) showPreview(-1);
   if (index === -1) {
@@ -980,10 +1013,23 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+function isPlainClick(event) {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
 document.querySelector('#return-home').addEventListener('click', (event) => {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (!isPlainClick(event)) return;
   event.preventDefault();
-  location.assign(location.pathname + location.search);
+  if (soundStarted) navigate('');
+  else location.assign(location.pathname + location.search);
+});
+
+stage.querySelector('.mark-link').addEventListener('click', (event) => {
+  if (!soundStarted || !isPlainClick(event)) return;
+  event.preventDefault();
+  if (stage.dataset.entry === 'entering' || !stage.hasAttribute('data-intro-complete')) finishEntry('skipped');
+  if (previewIndex !== -1) showPreview(-1, true);
+  if (location.hash) navigate('');
 });
 
 tabs.forEach((tab, index) => {

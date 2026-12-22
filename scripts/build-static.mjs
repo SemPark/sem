@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = join(root, 'dist');
-const pages = ['index.html', 'styles.css', 'gallery.js', 'pointer.js', 'story.js'];
+const pages = ['index.html', 'styles.css', 'gallery.js', 'pointer.js', 'story.js', 'intro-sound.js'];
 const renderFiles = ['renderer/resonance-data.js', 'renderer/project-art.js', 'renderer/renderer.js'];
 const assets = new Set();
 const assetDirectory = join(root, 'assets');
