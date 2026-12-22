@@ -422,9 +422,13 @@
       [0.025, 'open'],
       ...[[-0.25, 'sand'], [3.6, 'network'], [7.9, 'play'], [11.8, 'grooves'], [16, 'film']]
         .map(([at, cue]) => [ringLeadSeconds + at * ringPassSeconds / designPassSeconds, cue]),
+      ...[0.35, 0.70].map(lag => [ringLeadSeconds + (ringCount - 1 + lag) * ringPassSeconds, 'filmTrail']),
+      [artDuration, 'overhead'],
       [approachDuration, 'fall'],
     ];
-    let signatureSoundPlayed = false;
+    const descentSoundCues = [[0.72, 'touch'], [2.46, 'settle'], [4.65, 'gather'], [captionTime, 'menu']];
+    const signatureSoundCues = [[0.5, 'logoName'], [0.9, 'logoLine']]; // Matches the two CSS delays.
+    let signatureSoundTime;
     let elapsed = stage.dataset.entry === 'skipped' ? introDuration : 0;
     let approachTime = 0;
     // Sand for the first chapter, stepped on the GPU only while it can be seen.
@@ -1916,6 +1920,7 @@
       entryRing.set([entryRingTime, Math.min(1, (entryRingTime + approachTime) / 1.6), discReveal, 0]);
       media.set([approachTime, showingArt ? 1 - ease(artDuration, artDuration + artBackgroundFade, approachTime) : 0, width, height]);
       stage.toggleAttribute('data-media-art', media[1] > 0);
+      const previousBeat = story?.dataset.beat;
       globalThis.portfolioStory?.show(story, approaching ? globalThis.portfolioStory.beat(approachTime, storyTiming) : '');
       if (width !== viewWidth || height !== viewHeight) {
         viewWidth = width;
@@ -2022,13 +2027,28 @@
             for (const [at, cue] of openingSoundCues) {
               if (previousApproachTime < at && approachTime >= at) sound.play(cue);
             }
-            if (!signatureSoundPlayed && story?.dataset.beat === 'signature') {
-              signatureSoundPlayed = true;
-              sound.play('signature');
+            const beat = story?.dataset.beat;
+            if (beat !== previousBeat) {
+              if (/^[0-4]$/.test(previousBeat)) sound.play('textOut', Number(previousBeat));
+              if (/^[0-4]$/.test(beat)) sound.play('textIn', Number(beat));
+              if (beat === 'signature') {
+                signatureSoundTime = approachTime;
+                sound.play('signature');
+              } else if (previousBeat === 'signature') {
+                sound.play('logoOut');
+              }
+            }
+            if (signatureSoundTime !== undefined && beat === 'signature') {
+              for (const [delay, cue] of signatureSoundCues) {
+                const at = signatureSoundTime + delay;
+                if (previousApproachTime < at && approachTime >= at) sound.play(cue);
+              }
             }
           }
-          if (approachTime >= approachDuration && previousIntroTime < 2.46 && time >= 2.46) {
-            sound.play('settle');
+          if (approachTime >= approachDuration && previousIntroTime < captionTime) {
+            for (const [at, cue] of descentSoundCues) {
+              if (previousIntroTime < at && time >= at) sound.play(cue);
+            }
           }
         }
       } catch (error) {

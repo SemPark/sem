@@ -3,7 +3,36 @@
   const cueGain = 2.65;
   let context;
   let output;
+  let sampleOutput;
+  let sampleBuffer;
+  let decoding = false;
   let noise;
+  const sampleRanges = {
+    open: [0.150, 2.060],
+    sand: [2.360, 1.360],
+    network: [3.870, 0.740],
+    play: [4.760, 0.840],
+    grooves: [5.750, 1.370],
+    film: [7.270, 1.160],
+    filmTrail: [8.580, 0.770],
+    textIn: [9.500, 0.610],
+    textOut: [10.260, 0.590],
+    overhead: [11.000, 1.400],
+    signature: [12.550, 2.380],
+    logoName: [15.080, 0.680],
+    logoLine: [15.910, 0.620],
+    logoOut: [16.680, 0.980],
+    fall: [17.810, 2.770],
+    touch: [20.730, 1.060],
+    settle: [21.940, 2.140],
+    gather: [24.230, 1.190],
+    menu: [25.570, 1.110],
+  };
+  // Download in the background so the effect can start on its first visual frame.
+  const sampleRequest = location.protocol === 'file:' ? null
+    : fetch('assets/intro-cinematic-sfx.mp3', { priority: 'low' })
+      .then(response => response.ok ? response.arrayBuffer() : null)
+      .catch(() => null);
   let enabled = false;
   const voices = new Set();
 
@@ -16,9 +45,18 @@
         output = context.createGain();
         output.gain.value = cueGain;
         output.connect(context.destination);
+        sampleOutput = context.createGain();
+        sampleOutput.connect(context.destination);
       }
       enabled = true;
       output.gain.setTargetAtTime(cueGain, context.currentTime, 0.015);
+      sampleOutput.gain.setTargetAtTime(1, context.currentTime, 0.015);
+      if (sampleRequest && !decoding) {
+        decoding = true;
+        sampleRequest.then(bytes => bytes && context.decodeAudioData(bytes)).then(buffer => {
+          sampleBuffer = buffer;
+        }).catch(() => {});
+      }
       if (context.state !== 'running') context.resume().catch(() => {});
     } catch {
       enabled = false;
@@ -30,6 +68,7 @@
     if (!output) return;
     const now = context.currentTime;
     output.gain.setTargetAtTime(0, now, 0.012);
+    sampleOutput?.gain.setTargetAtTime(0, now, 0.012);
     for (const source of voices) source.stop(now + 0.05);
     voices.clear();
   }
@@ -123,10 +162,35 @@
     },
   };
 
-  function play(name) {
-    if (enabled && context?.state === 'running' && !document.hidden) {
-      try { cues[name]?.(context.currentTime); } catch { stop(); }
-    }
+  const fallback = {
+    filmTrail: 'film', textIn: 'network', textOut: 'sand', overhead: 'open',
+    logoName: 'network', logoLine: 'network', logoOut: 'grooves',
+    touch: 'play', gather: 'grooves', menu: 'signature',
+  };
+  const textRates = [0.92, 1.04, 0.98, 1.12, 0.95];
+
+  function playSample(range, at, variant) {
+    const source = context.createBufferSource();
+    source.buffer = sampleBuffer;
+    if (variant !== undefined) source.playbackRate.value = textRates[variant % textRates.length];
+    source.connect(sampleOutput);
+    source.onended = () => {
+      source.disconnect();
+      voices.delete(source);
+    };
+    source.start(at, range[0], range[1]);
+    voices.add(source);
+  }
+
+  function play(name, variant) {
+    if (!enabled || context?.state !== 'running' || document.hidden) return;
+    try {
+      const at = context.currentTime;
+      const range = sampleRanges[name];
+      // A slow or failed sample load never queues old sounds.
+      if (sampleBuffer && range) playSample(range, at, variant);
+      else cues[fallback[name] ?? name]?.(at);
+    } catch { stop(); }
   }
 
   globalThis.portfolioIntroSound = { arm, play, stop };
