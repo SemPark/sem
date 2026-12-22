@@ -426,7 +426,24 @@
       [artDuration, 'overhead'],
       [approachDuration, 'fall'],
     ];
-    const descentSoundCues = [[0.72, 'touch'], [2.46, 'settle'], [4.65, 'gather'], [captionTime, 'menu']];
+    // The first four ring planes accelerate as they approach the frame edge (mediaRushDepth).
+    const ringEdgeRush = [0.7, 0.35, 0.5, 0.25];
+    for (const [index, rush] of ringEdgeRush.entries()) {
+      const pastFrame = 2 / (1 + Math.sqrt(1 + 4 * rush));
+      openingSoundCues.push([ringLeadSeconds + (index + pastFrame) * ringPassSeconds, 'ringPass', index]);
+    }
+    // Middle of each lettering scatter's landing window in lineVertex.
+    const lineLandings = [0.485, 0.885, 0.835, 0.835, 0.61];
+    for (const [index, offset] of lineLandings.entries()) {
+      openingSoundCues.push([ringLeadSeconds + index * ringPassSeconds + 0.6 + offset, 'textForm', index]);
+    }
+    openingSoundCues.push([ringLeadSeconds + 19.4 * ringPassSeconds / designPassSeconds, 'filmStretch']);
+    openingSoundCues.sort(([a], [b]) => a - b);
+    const descentSoundCues = [
+      [0.72, 'touch'], [1.44, 'edgeSpill'], [2.46, 'settle'], [3.45, 'ripple'],
+      [4.65, 'gather'], [captionTime, 'menu'],
+    ];
+    let lastPixelSound = -Infinity;
     const signatureSoundCues = [[0.5, 'logoName'], [0.9, 'logoLine']]; // Matches the two CSS delays.
     let signatureSoundTime;
     let elapsed = stage.dataset.entry === 'skipped' ? introDuration : 0;
@@ -624,6 +641,7 @@
         };
       }
       playCells.fill(0);
+      let firstImpactX;
       playState.balls.forEach((ball, index) => {
         if (time < ball.born) return;
         ball.angle += ball.turn * step;
@@ -635,7 +653,9 @@
         // keep to the far part, which stays on screen through the chapter.
         if ((ball.radius < 1.1 && ball.swing < 0) || (ball.radius > 1.38 && ball.swing > 0)) {
           ball.swing = -ball.swing;
-          sparkAt(x(), y(), time);
+          const impactX = x();
+          sparkAt(impactX, y(), time);
+          firstImpactX ??= impactX;
         }
         ball.trail.push([x(), y()]);
         if (ball.trail.length > playTrail - 1) ball.trail.shift();
@@ -656,6 +676,7 @@
         const y = Math.round(spark.y / pixel) * pixel;
         playCells.set([x, y, spark.life, 0.035], (playBalls * playTrail + index) * 4);
       });
+      return firstImpactX;
     }
     function buildWeb() {
       let seed = 0x5e3d;
@@ -1991,8 +2012,14 @@
         } else {
           lineKey = '';
         }
+        let pixelSoundPan;
         if (playActive) {
-          stepPlay(sandTime, Math.min(designDelta, 1 / 30));
+          const impactX = stepPlay(sandTime, Math.min(designDelta, 1 / 30));
+          // The remaining sparks sit behind the tools chapter after its ring arrives.
+          if (impactX !== undefined && sandTime < 3 * designPassSeconds && sandTime - lastPixelSound >= 0.55) {
+            pixelSoundPan = Math.max(-0.62, Math.min(0.62, impactX * 0.45));
+            lastPixelSound = sandTime;
+          }
           device.queue.writeBuffer(groups.playBuffer, 0, playCells);
         } else {
           playState = null;
@@ -2024,9 +2051,10 @@
         const sound = globalThis.portfolioIntroSound;
         if (sound && !reduced && !location.hash && stage.dataset.entry === 'entered') {
           if (approachStep > 0) {
-            for (const [at, cue] of openingSoundCues) {
-              if (previousApproachTime < at && approachTime >= at) sound.play(cue);
+            for (const [at, cue, variant] of openingSoundCues) {
+              if (previousApproachTime < at && approachTime >= at) sound.play(cue, variant);
             }
+            if (pixelSoundPan !== undefined) sound.play('pixelSpark', undefined, pixelSoundPan);
             const beat = story?.dataset.beat;
             if (beat !== previousBeat) {
               if (/^[0-4]$/.test(previousBeat)) sound.play('textOut', Number(previousBeat));

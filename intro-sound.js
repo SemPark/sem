@@ -1,6 +1,7 @@
 (() => {
-  // Keep the short visual cues audible beside At First Light without raising the music.
-  const cueGain = 2.65;
+  // Keep the synthesized fallback at the same quiet scale as the sampled effects.
+  const cueGain = 0.73;
+  const sampleGain = 0.55;
   let context;
   let output;
   let sampleOutput;
@@ -8,29 +9,35 @@
   let decoding = false;
   let noise;
   const sampleRanges = {
-    open: [0.150, 2.060],
-    sand: [2.360, 1.360],
-    network: [3.870, 0.740],
-    play: [4.760, 0.840],
-    grooves: [5.750, 1.370],
-    film: [7.270, 1.160],
-    filmTrail: [8.580, 0.770],
-    textIn: [9.500, 0.610],
-    textOut: [10.260, 0.590],
-    overhead: [11.000, 1.400],
-    signature: [12.550, 2.380],
-    logoName: [15.080, 0.680],
-    logoLine: [15.910, 0.620],
-    logoOut: [16.680, 0.980],
-    fall: [17.810, 2.770],
-    touch: [20.730, 1.060],
-    settle: [21.940, 2.140],
-    gather: [24.230, 1.190],
-    menu: [25.570, 1.110],
+    open: [0.150, 2.380],
+    sand: [2.680, 1.600],
+    network: [4.430, 1.180],
+    play: [5.760, 0.920],
+    grooves: [6.830, 1.800],
+    film: [8.780, 1.860],
+    filmTrail: [10.790, 1.250],
+    textIn: [12.190, 0.790],
+    textForm: [13.130, 0.830],
+    textOut: [14.110, 1.030],
+    ringPass: [15.290, 1.420],
+    pixelSpark: [16.860, 0.560],
+    filmStretch: [17.570, 1.260],
+    overhead: [18.980, 2.860],
+    signature: [21.990, 2.700],
+    logoName: [24.840, 1.060],
+    logoLine: [26.050, 0.800],
+    logoOut: [27.000, 1.560],
+    fall: [28.710, 3.260],
+    touch: [32.120, 1.260],
+    edgeSpill: [33.530, 1.390],
+    settle: [35.070, 2.110],
+    ripple: [37.330, 1.520],
+    gather: [39.000, 1.710],
+    menu: [40.860, 1.370],
   };
   // Download in the background so the effect can start on its first visual frame.
   const sampleRequest = location.protocol === 'file:' ? null
-    : fetch('assets/intro-cinematic-sfx.mp3', { priority: 'low' })
+    : fetch('assets/intro-space-sfx.mp3', { priority: 'low' })
       .then(response => response.ok ? response.arrayBuffer() : null)
       .catch(() => null);
   let enabled = false;
@@ -46,11 +53,12 @@
         output.gain.value = cueGain;
         output.connect(context.destination);
         sampleOutput = context.createGain();
+        sampleOutput.gain.value = sampleGain;
         sampleOutput.connect(context.destination);
       }
       enabled = true;
       output.gain.setTargetAtTime(cueGain, context.currentTime, 0.015);
-      sampleOutput.gain.setTargetAtTime(1, context.currentTime, 0.015);
+      sampleOutput.gain.setTargetAtTime(sampleGain, context.currentTime, 0.015);
       if (sampleRequest && !decoding) {
         decoding = true;
         sampleRequest.then(bytes => bytes && context.decodeAudioData(bytes)).then(buffer => {
@@ -163,32 +171,40 @@
   };
 
   const fallback = {
-    filmTrail: 'film', textIn: 'network', textOut: 'sand', overhead: 'open',
+    filmTrail: 'film', filmStretch: 'film', textIn: 'network', textForm: 'network', textOut: 'sand',
+    ringPass: 'grooves', pixelSpark: 'network', overhead: 'open',
     logoName: 'network', logoLine: 'network', logoOut: 'grooves',
-    touch: 'play', gather: 'grooves', menu: 'signature',
+    touch: 'play', edgeSpill: 'sand', ripple: 'grooves', gather: 'grooves', menu: 'signature',
   };
-  const textRates = [0.92, 1.04, 0.98, 1.12, 0.95];
+  const textRates = [0.96, 1.014, 0.99, 1.045, 0.973];
 
-  function playSample(range, at, variant) {
+  function playSample(range, at, variant, pan) {
     const source = context.createBufferSource();
     source.buffer = sampleBuffer;
     if (variant !== undefined) source.playbackRate.value = textRates[variant % textRates.length];
-    source.connect(sampleOutput);
+    const position = pan === undefined ? null : context.createStereoPanner?.();
+    if (position) {
+      position.pan.value = pan;
+      source.connect(position).connect(sampleOutput);
+    } else {
+      source.connect(sampleOutput);
+    }
     source.onended = () => {
       source.disconnect();
+      position?.disconnect();
       voices.delete(source);
     };
     source.start(at, range[0], range[1]);
     voices.add(source);
   }
 
-  function play(name, variant) {
+  function play(name, variant, pan) {
     if (!enabled || context?.state !== 'running' || document.hidden) return;
     try {
       const at = context.currentTime;
       const range = sampleRanges[name];
       // A slow or failed sample load never queues old sounds.
-      if (sampleBuffer && range) playSample(range, at, variant);
+      if (sampleBuffer && range) playSample(range, at, variant, pan);
       else cues[fallback[name] ?? name]?.(at);
     } catch { stop(); }
   }
