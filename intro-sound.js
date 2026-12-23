@@ -3,6 +3,7 @@
   // scripts/make-intro-ambience.py, which also prints these places: start and length in the file, in seconds.
   const effectsGain = 1;
   const ringApproachSeconds = 2.1; // A ring's swell is fullest this long after it starts, as the ring passes.
+  const restDelay = 1.22; // From the name's cue: just after the film's sound has stopped at the finished name.
   const ranges = {
     open: [0.15, 6.5],
     ring0: [6.80, 6.0],
@@ -18,7 +19,8 @@
     touch: [51.30, 6.5],
     bed: [57.95, 16.0],
     net: [74.10, 6.0],
-    film: [80.25, 12.1],
+    film: [80.25, 12.7],
+    rest: [93.10, 11.0],
   };
   // Each bounce of the balls takes the next note, so together they make a small tune.
   const dropNotes = [0, 2, 1, 3, 2, 4, 3, 1, 2, 0, 3, 4, 2];
@@ -146,6 +148,7 @@
     if (name === 'open') drops = 0;
     if (!bed && !ended) startBed();
     if (name === 'film') endIntro(0.4); // The film's own sound holds the breath from here, stops it at the name and rings on.
+    if (name === 'signature') range = ranges.rest; // The breath comes back under the dying reverb and leads into the sand.
     if (name === 'webNode' && variant === 0) {
       range = ranges.net; // The whole net at once, already spread from side to side.
       pan = undefined;
@@ -158,7 +161,7 @@
       if (name === 'pixelFar') level *= 0.75;
     }
     if (!range) return;
-    try { playRange(range, context.currentTime, pan, level); } catch { stop(); }
+    try { playRange(range, context.currentTime + (name === 'signature' ? restDelay : 0), pan, level); } catch { stop(); }
   }
 
   globalThis.portfolioIntroSound = { arm, play, stop, endIntro, connectMusic, ringApproachSeconds,

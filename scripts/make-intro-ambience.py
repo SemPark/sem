@@ -83,10 +83,14 @@ def scatter(secs,notes):
         x=level(verb(stretch(PAD,1.4,[(n,1)],width=.10,tilt=1.6,win=16384)*env(1.4,.05,.02,4),2.8,.55),db)*np.array([min(1,1-pan),min(1,1+pan)]); i=int(at*SR); x=x[:len(o)-i]; o[i:i+len(x)]+=x
     return end(o,secs)
 cues['net']=scatter(6,((0,'C#5',-.5,-34),(.42,'E5',.45,-35),(.95,'A5',-.2,-37),(1.75,'B4',.6,-35),(2.4,'E5',-.4,-35)))
-# The film climbs to the name. The user put their own moving reverb on this climb, with every sound cut dead at 5.42 s,
-# so this is their recording: the synth stops at the name and their reverb rings on, untouched. It already
-# holds the breath under the intro and the drops of the gathering grains.
-film=load('film-climb-reverb',0,12.1); k=int(.25*SR); film[:k]*=np.linspace(0,1,k)[:,None]; k=int(.05*SR); film[-k:]*=np.linspace(1,0,k)[:,None]; cues['film']=film
+# The film climbs to the name. The user put their own moving reverb on this climb, with every sound cut dead at 8.242 s
+# of the recording, so this is their recording, untouched: the synth stops the moment SEM studio stands complete, 6.02 s
+# after the film begins, and their reverb rings on. It already holds the breath and the drops of the gathering grains.
+CUT=6.02; film=load('film-climb-reverb',8.242-CUT,CUT+6.68); k=int(.25*SR); film[:k]*=np.linspace(0,1,k)[:,None]; k=int(.05*SR); film[-k:]*=np.linspace(1,0,k)[:,None]; cues['film']=film
+# As the reverb dies away the breath of the intro carries on under it, very low and without its hum, until the sand and
+# the home music are there (6.79 s after the cut). It starts .6 s after the cut, so the stop itself is heard.
+b=cues['bed'][:]; F=np.fft.rfft(b,axis=0); f=np.fft.rfftfreq(len(b),1/SR)[:,None]; b=level(np.fft.irfft(F/np.sqrt(1+(120/np.maximum(f,1))**6),len(b),axis=0),-31.45); t=np.arange(int(11*SR))/SR+.6
+cues['rest']=b[:len(t)]*(np.sin(np.clip((t-.6)/2.6,0,1)*np.pi/2)**2*10**(np.interp(t,[3,6.79],[-4,-1])/20)*np.cos(np.clip((t-6.79)/4.5,0,1)*np.pi/2)**2)[:,None]
 if __name__=='__main__':
     parts=[np.zeros((int(.15*SR),2))]; at=.15; R={}
     for k,x in cues.items(): R[k]=[round(at,4),round(len(x)/SR,3)]; parts+=[x,np.zeros((int(.15*SR),2))]; at+=len(x)/SR+.15
