@@ -18,7 +18,7 @@
     touch: [51.30, 6.5],
     bed: [57.95, 16.0],
     net: [74.10, 6.0],
-    film: [80.25, 18.5],
+    film: [80.25, 12.1],
   };
   // Each bounce of the balls takes the next note, so together they make a small tune.
   const dropNotes = [0, 2, 1, 3, 2, 4, 3, 1, 2, 0, 3, 4, 2];

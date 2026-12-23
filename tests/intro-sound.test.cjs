@@ -34,8 +34,8 @@ test('the film carries its own cut and reverb, and nothing is played over them',
   assert.match(source, /if \(name === 'film'\) endIntro\(0\.4\);/);
   assert.doesNotMatch(source, /name === 'filmStretch'/);
   assert.equal(ranges.signature, undefined, 'nothing new is struck for the name');
-  assert.ok(Math.abs(ranges.film[1] - 18.5) < 0.05, 'it thins away under the sand and the music');
-  assert.ok(statSync('assets/film-climb-reverb-wide.mp3').size > 0);
+  assert.ok(Math.abs(ranges.film[1] - 12.1) < 0.05, 'it thins away under the sand and the music');
+  assert.ok(statSync('assets/film-climb-reverb.mp3').size > 0);
 });
 
 test('the home music grows out of the landing sand', () => {

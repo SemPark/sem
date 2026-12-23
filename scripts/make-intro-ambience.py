@@ -84,10 +84,9 @@ def scatter(secs,notes):
     return end(o,secs)
 cues['net']=scatter(6,((0,'C#5',-.5,-34),(.42,'E5',.45,-35),(.95,'A5',-.2,-37),(1.75,'B4',.6,-35),(2.4,'E5',-.4,-35)))
 # The film climbs to the name. The user put their own moving reverb on this climb, with every sound cut dead at 5.42 s,
-# so this is their recording: the synth stops at the name and their reverb rings on. From the name on it is drawn out to
-# twice its length at the same pitch, so its echoes come every half second (scripts/widen-film-reverb.py). It already
+# so this is their recording: the synth stops at the name and their reverb rings on, untouched. It already
 # holds the breath under the intro and the drops of the gathering grains.
-film=load('film-climb-reverb-wide',0,18.5); k=int(.25*SR); film[:k]*=np.linspace(0,1,k)[:,None]; k=int(.05*SR); film[-k:]*=np.linspace(1,0,k)[:,None]; cues['film']=film
+film=load('film-climb-reverb',0,12.1); k=int(.25*SR); film[:k]*=np.linspace(0,1,k)[:,None]; k=int(.05*SR); film[-k:]*=np.linspace(1,0,k)[:,None]; cues['film']=film
 if __name__=='__main__':
     parts=[np.zeros((int(.15*SR),2))]; at=.15; R={}
     for k,x in cues.items(): R[k]=[round(at,4),round(len(x)/SR,3)]; parts+=[x,np.zeros((int(.15*SR),2))]; at+=len(x)/SR+.15
