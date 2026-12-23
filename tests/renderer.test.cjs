@@ -169,7 +169,8 @@ test('desktop home wordmarks follow the orbit and retain accessible category lin
   assert.match(renderer, /const showDesktopHomeLabels = desktop\.matches && selection === -1 && leadFocus < 0\.01;/);
   assert.match(renderer, /const showOrbitNames = showDesktopHomeLabels && showLabels && !compactHome\.matches/);
   assert.match(renderer, /const front = iconOrder\[0\];/);
-  assert.match(renderer, /showLabels && !link\.inert \? resolve \* \(showDesktopHomeLabels && !showOrbitNames \? 1 : labelBlend\) : 0,/);
+  assert.match(renderer, /const showCompactHomeLabels = compactHome\.matches && selection === -1 && leadFocus < 0\.01;/);
+  assert.match(renderer, /showLabels && !link\.inert \? resolve \* \(showCompactHomeLabels \|\| \(showDesktopHomeLabels && !showOrbitNames\) \? 1 : labelBlend\) : 0,/);
   const html = readFileSync('index.html', 'utf8');
   assert.match(html, /<a href="#music" data-stage-category="1"><span><span class="stage-orbit-name">Music<\/span><\/span><\/a>/);
 });

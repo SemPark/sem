@@ -55,7 +55,7 @@
         <footer>© SEM studio</footer>
       </div>
       <button class="stage-entry-skip stage-intro-skip" type="button">Skip</button>
-      <audio class="stage-intro-music" preload="none" loop data-src="assets/at-first-light-filtered-pluck.mp3"></audio>
+      <audio class="stage-intro-music" preload="none" loop data-src="assets/sem-studio-home.mp3"></audio>
       <div class="stage-story">
         <p class="stage-story-spoken" data-ko="마음을 울리는 소리도, 사람이 모이는 공간도, 함께 즐기는 놀이도, 꼭 필요한 도구도, 기억에 남을 장면까지. SEM studio, 함께 만듭니다.">Start with a vibration. Give it an address. Make it playable. Put it in every hand. Keep it in every frame. SEM studio, made to resonate.</p>
         <div class="stage-story-visual" aria-hidden="true">
@@ -84,7 +84,7 @@
       <button class="stage-about" type="button" aria-haspopup="dialog" hidden><span>About us</span></button>
       <aside id="stage-project-links" class="stage-project-links" aria-label="Projects" hidden>
         <ul class="stage-project-artworks"></ul>
-        <p class="stage-project-empty" hidden>No video projects yet.</p>
+        <p class="stage-project-empty" hidden>No projects yet.</p>
         <h1 class="stage-deck-heading"></h1>
         <div class="stage-deck-details">
           <span class="stage-deck-count"></span>
@@ -135,14 +135,17 @@
         <img class="project-detail-cover" alt="" draggable="false" hidden>
         <video class="project-detail-cover" width="1280" height="720" muted loop playsinline disablepictureinpicture preload="none" hidden></video>
         <canvas class="project-cover-gold" aria-hidden="true" hidden></canvas>
+        <button class="project-video-play" type="button" hidden>Play video <span aria-hidden="true">▶</span></button>
       </div>
       <div class="project-detail-summary">
         <dl class="project-detail-meta">
           <div><dt>Discipline</dt><dd class="project-detail-category"></dd></div>
           <div><dt>Index</dt><dd class="project-detail-count"></dd></div>
+          <div class="project-detail-date" hidden><dt>Published (KST)</dt><dd><time></time></dd></div>
         </dl>
         <div class="project-detail-link"></div>
         <p class="project-detail-description"></p>
+        <div class="project-video-description" hidden></div>
       </div>
       <div class="project-detail-case" hidden></div>
       <button class="project-detail-next" type="button" hidden>
@@ -964,7 +967,86 @@
     </section>
 
     <section id="panel-video" class="gallery" role="tabpanel" aria-labelledby="tab-video" tabindex="0" hidden>
-      <p>No video projects yet.</p>
+      <article class="work" data-project-art="8" data-project-cover="assets/video-basketball-ai.webp">
+        <img class="video-list-cover" src="assets/video-basketball-ai.webp" width="960" height="540" loading="lazy" decoding="async" alt="">
+        <div class="caption">
+          <div>
+            <h2 lang="ko">농구 데이터 모션그래픽</h2>
+            <p class="video-work-meta"><time datetime="2026-10-26">2026-10-26</time> · 8:09</p>
+            <p lang="ko">NBA 승패 분류 연구를 다룬 모션그래픽 영상입니다.</p>
+          </div>
+          <div class="work-actions">
+            <button class="work-detail-button" type="button" aria-label="농구 데이터 모션그래픽 보기" lang="ko">작품 보기</button>
+            <a class="work-link" href="https://www.youtube.com/watch?v=z7eHu1qT14k" target="_blank" rel="noopener">Watch on YouTube <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+        <template class="project-case-study" lang="ko" data-layout="editorial" data-cover-fit="original" data-cover-width="960" data-cover-height="540"
+          data-youtube="z7eHu1qT14k" data-description="NBA 승패 분류 연구를 다룬 모션그래픽 영상입니다.">
+          <div class="video-case-notes" lang="ko">
+            <p>농구 사례와 애니메이션으로 경기 기록과 AI의 판단 과정을 시각화했습니다.</p>
+          </div>
+        </template>
+      </article>
+      <article class="work" data-project-art="9" data-project-cover="assets/video-kbl-trade.webp">
+        <img class="video-list-cover" src="assets/video-kbl-trade.webp" width="960" height="540" loading="lazy" decoding="async" alt="">
+        <div class="caption">
+          <div>
+            <h2 lang="ko">KBL 현장 영상·해설</h2>
+            <p class="video-work-meta"><time datetime="2026-11-19">2026-11-19</time> · 8:48</p>
+            <p lang="ko">KBL의 트레이드와 자유계약 제도를 다룬 현장 해설 영상입니다.</p>
+          </div>
+          <div class="work-actions">
+            <button class="work-detail-button" type="button" aria-label="KBL 현장 영상·해설 보기" lang="ko">작품 보기</button>
+            <a class="work-link" href="https://www.youtube.com/watch?v=zF4IeKVeAi4" target="_blank" rel="noopener">Watch on YouTube <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+        <template class="project-case-study" lang="ko" data-layout="editorial" data-cover-fit="original" data-cover-width="960" data-cover-height="540"
+          data-youtube="zF4IeKVeAi4" data-description="KBL의 트레이드와 자유계약 제도를 다룬 현장 해설 영상입니다.">
+          <div class="video-case-notes" lang="ko">
+            <p>소노와 DB의 경기 장면을 따라가며 선수 이동 제도를 설명합니다.</p>
+          </div>
+        </template>
+      </article>
+      <article class="work" data-project-art="10" data-project-cover="assets/video-hakeem-olajuwon.webp">
+        <img class="video-list-cover" src="assets/video-hakeem-olajuwon.webp" width="960" height="540" loading="lazy" decoding="async" alt="">
+        <div class="caption">
+          <div>
+            <h2 lang="ko">NBA 인물 스토리텔링</h2>
+            <p class="video-work-meta"><time datetime="2026-07-28">2026-07-28</time> · 8:28</p>
+            <p lang="ko">하킴 올라주원의 농구 커리어를 다룬 인물 영상입니다.</p>
+          </div>
+          <div class="work-actions">
+            <button class="work-detail-button" type="button" aria-label="NBA 인물 스토리텔링 보기" lang="ko">작품 보기</button>
+            <a class="work-link" href="https://www.youtube.com/watch?v=RZEA-drG640" target="_blank" rel="noopener">Watch on YouTube <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+        <template class="project-case-study" lang="ko" data-layout="editorial" data-cover-fit="original" data-cover-width="960" data-cover-height="540"
+          data-youtube="RZEA-drG640" data-description="하킴 올라주원의 농구 커리어를 다룬 인물 영상입니다.">
+          <div class="video-case-notes" lang="ko">
+            <p>성장 과정과 대표 기술, 주요 경기 장면을 시간순으로 엮었습니다.</p>
+          </div>
+        </template>
+      </article>
+      <article class="work" data-project-art="11" data-project-cover="assets/video-wk-league.webp">
+        <img class="video-list-cover" src="assets/video-wk-league.webp" width="960" height="540" loading="lazy" decoding="async" alt="">
+        <div class="caption">
+          <div>
+            <h2 lang="ko">WK리그 현장 영상·해설</h2>
+            <p class="video-work-meta"><time datetime="2026-09-28">2026-09-28</time> · 8:09</p>
+            <p lang="ko">상무의 경기와 WK리그에서 군 팀이 맡는 역할을 다룬 영상입니다.</p>
+          </div>
+          <div class="work-actions">
+            <button class="work-detail-button" type="button" aria-label="WK리그 현장 영상·해설 보기" lang="ko">작품 보기</button>
+            <a class="work-link" href="https://www.youtube.com/watch?v=VFxk5fc5mcA" target="_blank" rel="noopener">Watch on YouTube <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+        <template class="project-case-study" lang="ko" data-layout="editorial" data-cover-fit="original" data-cover-width="960" data-cover-height="540"
+          data-youtube="VFxk5fc5mcA" data-description="상무의 경기와 WK리그에서 군 팀이 맡는 역할을 다룬 영상입니다.">
+          <div class="video-case-notes" lang="ko">
+            <p>상무와 인천 현대제철의 경기 장면에 리그와 구단의 배경 해설을 더했습니다.</p>
+          </div>
+        </template>
+      </article>
     </section>
   </main>
 

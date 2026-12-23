@@ -25,10 +25,19 @@
   }
 
   // Where the figure stands, in CSS pixels: on the floor behind the disc, at the right edge.
-  function placeFigure(width, height, floorY) {
-    const size = Math.max(138, Math.min(width * 0.26, height * 0.40, 460));
-    const inset = Math.max(2, Math.min(width * 0.018, 34));
-    return { size, x: width - inset - size * 0.30, y: floorY - size * (floorLine - 0.5) };
+  function placeFigure(width, height, floorY, spot) {
+    const compact = spot?.compact;
+    const size = compact ? Math.max(82, Math.min(spot.scale * 2.35, width * 0.26, height * 0.30, 245))
+      : Math.max(138, Math.min(width * 0.26, height * 0.40, 460));
+    const rightMargin = compact ? Math.max(34, size * 0.37)
+      : Math.max(2, Math.min(width * 0.018, 34)) + size * 0.30;
+    let x = width - rightMargin;
+    if (compact) {
+      // Keep the foot inside the moving floor light, including on a wide tablet.
+      const maxFloorX = Math.sqrt(Math.max(0, spot.waveReach ** 2 - spot.z ** 2));
+      x = Math.min(x, width / 2 + maxFloorX * spot.scale);
+    }
+    return { size, x, y: floorY - size * (floorLine - 0.5) };
   }
 
   // The aviator lens outline, as in the stone's own picture: a wide drop leaning outward.
@@ -133,7 +142,7 @@ struct Figure {
   place: vec4f,  // Centre and size of the picture in CSS pixels, and how visible it is.
   change: vec4f, // Form left, form reached, progress, and how far the glasses have slid down.
   extra: vec4f,  // Darkness laid over the scene, whether the picture is ready, motion, and lean in radians.
-  ground: vec4f, // How firmly it stands in the floor (1 at home, 0 opened and afloat), and the way its shadow falls.
+  ground: vec4f, // Floor contact, shadow direction (yz), and the touch layout's softer shadow (w).
   world: vec4f,  // Where it stands in the scene (x and z), the scene's size of one unit of the figure, and the depth there.
   scene: vec4f,  // The scene's own clock, the disc's radius, and the lamp's height.
 }
@@ -401,7 +410,7 @@ struct Solid { @location(0) color: vec4f, @builtin(frag_depth) depth: f32 }
   let blur = 0.05 + 0.16 * clamp(along, 0.0, 1.0);
   let thrown = (1.0 - smoothstep(breadth - blur, breadth + blur, beside)) * smoothstep(-0.10, 0.05, along) * exp(-2.1 * max(0.0, along));
   let contact = exp(-1.5 * dot(foot / vec2f(0.37, 0.058), foot / vec2f(0.37, 0.058)));
-  let shade = max(0.90 * thrown, 0.92 * contact);
+  let shade = max(mix(0.90, 0.44, figure.ground.w) * thrown, 0.92 * contact);
   let brink = brinkAt(in.uv.x);
   let depth = in.uv.y - brink;
   var image = vec4f(0.0);
@@ -413,8 +422,11 @@ struct Solid { @location(0) color: vec4f, @builtin(frag_depth) depth: f32 }
       image += 0.2 * vec4f((vec3f(0.07, 0.08, 0.085) + vec3f(0.30, 0.165, 0.075) * max(0.0, dot(facing, vec3f(-0.62, -0.60, 0.50)))) * kept.r * 2.0, kept.a);
     }
   }
-  image *= step(0.0, depth) * 0.85 * exp(-2.6 * max(0.0, depth));
-  return vec4f(image.rgb, image.a + shade * (1.0 - image.a)) * figure.place.w * figure.ground.x;
+  image *= step(0.0, depth) * mix(0.85, 0.38, figure.ground.w) * exp(-2.6 * max(0.0, depth));
+  let edge = smoothstep(-0.5, -0.25, in.uv.x) * (1.0 - smoothstep(1.65, 1.9, in.uv.x))
+      * smoothstep(floorLine - 0.14, floorLine - 0.07, in.uv.y)
+      * (1.0 - smoothstep(floorLine + 0.75, floorLine + 0.95, in.uv.y));
+  return vec4f(image.rgb, image.a + shade * (1.0 - image.a)) * figure.place.w * figure.ground.x * mix(1.0, edge, figure.ground.w);
 }
 @vertex fn darkVertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, 1.0 - f32(i & 2u) * 2.0, 0.0, 1.0);
@@ -639,7 +651,7 @@ fn formPoint(i: u32, form: u32) -> vec4f {
     // height on screen, its depth, the pixels one unit of the scene takes there, and the disc's middle on screen.
     function prepare(encoder, { width, height, ratio, delta, home, visible, spot, time, disc, lampHeight }) {
       const still = motion.matches;
-      const place = placeFigure(width, height, spot.y);
+      const place = placeFigure(width, height, spot.y, spot);
       const pictureSize = Math.min(1100, Math.round(place.size * Math.min(2, devicePixelRatio || 1) * textureZoom));
       // Without motion there may be no next frame, so the whole picture is traced in this one.
       do traceBand(encoder, pictureSize); while (still && coming);
@@ -652,7 +664,8 @@ fn formPoint(i: u32, form: u32) -> vec4f {
       const strength = shown * home;
       const { from, to, progress } = formAt(clock);
       const narrow = width < 700 && height > width;
-      const near = Math.min(narrow ? width * 0.62 : width * 0.44, height * (narrow ? 0.36 : 0.62), place.size * (narrow ? 2.3 : 2.2));
+      const near = Math.min(narrow ? width * 0.62 : width * 0.44, height * (narrow ? 0.36 : 0.62),
+        narrow ? Math.max(138, place.size) * 2.3 : place.size * 2.2);
       const size = place.size + (near - place.size) * ease;
       const x = place.x + ((narrow ? width * 0.5 : width * 0.76) - place.x) * ease;
       const y = place.y + (height * (narrow ? 0.27 : 0.52) - place.y) * ease;
@@ -663,7 +676,7 @@ fn formPoint(i: u32, form: u32) -> vec4f {
       const awayX = place.x - spot.discX, awayY = spot.y - spot.discY, awayLength = Math.hypot(awayX, awayY) || 1;
       uniforms.set([width, height, clock, ratio, x, y + Math.sin(clock * 1.25) * size * 0.026 * float, size, strength,
         from, to, progress, slip * slip * (3 - 2 * slip), ease * 0.93, Number(Boolean(ready)), Number(!still),
-        Math.sin(clock * 0.8 + 0.6) * 0.035 * float, 1 - ease, awayX / awayLength, awayY / awayLength, 0,
+        Math.sin(clock * 0.8 + 0.6) * 0.035 * float, 1 - ease, awayX / awayLength, awayY / awayLength, Number(spot.compact),
         (place.x - width / 2) / spot.scale, spot.z, place.size / span / spot.scale, spot.depth, time, disc, lampHeight, 0]);
       device.queue.writeBuffer(uniformBuffer, 0, uniforms);
       if (button) {

@@ -2,14 +2,14 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 
-test('the portfolio has five categorized panels and all seven original works', () => {
+test('the portfolio has five categorized panels with the requested works', () => {
   const page = readFileSync('index.html', 'utf8');
   const expected = {
     music: ['SEM Music Portfolio', 'https://canva.link/79j4nd5lktyfa1g'],
     web: ['The In Partners', 'Modupixie', 'https://theinpartners.com/', 'https://sempark.github.io/modupixie/'],
     metaverse: ['Cat Shrine', 'PLEEE', 'https://cat-shrine.pleee.workers.dev/', 'https://pleee.pleee.workers.dev/'],
     apps: ['맥덱', 'SEM AI Office'],
-    video: ['No video projects yet.'],
+    video: ['z7eHu1qT14k', 'zF4IeKVeAi4', 'RZEA-drG640', 'VFxk5fc5mcA'],
   };
 
   for (const [category, works] of Object.entries(expected)) {
@@ -19,7 +19,7 @@ test('the portfolio has five categorized panels and all seven original works', (
     for (const work of works) assert.ok(panel[1].includes(work), `Missing ${work} from ${category}`);
   }
 
-  assert.equal((page.match(/<article /g) || []).length, 7);
+  assert.equal((page.match(/<article /g) || []).length, 11);
   assert.equal((page.match(/role="tabpanel"[^>]+ hidden/g) || []).length, 4);
 });
 

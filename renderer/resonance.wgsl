@@ -384,12 +384,13 @@ fn tileEdge(uv: vec2f, corner: vec2f) -> f32 {
 fn projectArtwork(tile: vec4f, uv: vec2f) -> vec3f {
   let imageIndex = u32(tile.w);
   let cell = vec2f(f32(imageIndex % 4u), f32(imageIndex / 4u));
-  let cellSize = vec2f(textureDimensions(projectAtlas)) / vec2f(4.0, 2.0);
+  let atlasGrid = vec2f(4.0, 3.0);
+  let cellSize = vec2f(textureDimensions(projectAtlas)) / atlasGrid;
   let imageAspect = cellSize.x / cellSize.y;
   let tileAspect = frame.deck.y / frame.deck.z;
   let cover = min(vec2f(tileAspect / imageAspect, imageAspect / tileAspect), vec2f(1.0));
   let imageUV = (uv - 0.5) * cover + 0.5;
-  let atlasUV = (cell + mix(vec2f(0.005), vec2f(0.995), imageUV)) / vec2f(4.0, 2.0);
+  let atlasUV = (cell + mix(vec2f(0.005), vec2f(0.995), imageUV)) / atlasGrid;
   return textureSampleLevel(projectAtlas, labelSampler, atlasUV, 0.0).rgb;
 }
 
@@ -1287,6 +1288,20 @@ fn openingTime() -> f32 {
   return frame.media.x - ringLeadSeconds;
 }
 
+// The film chapter's projector starting up: its lamp catches, dips and steadies over 2.7 s from the moment the last
+// line appears. The words (ko-lamp in styles.css), their grains and the film itself all share this light.
+const lampAt = array<f32, 11>(0.00, 0.07, 0.13, 0.20, 0.27, 0.36, 0.43, 0.55, 0.61, 0.72, 1.00);
+const lampLight = array<f32, 11>(0.00, 0.85, 0.18, 0.90, 0.30, 1.00, 0.45, 1.00, 0.70, 1.00, 1.00);
+fn projector() -> f32 {
+  let share = (openingTime() - 4.0 * ringPassSeconds - 0.6) / 2.7;
+  if (share <= 0.0 || share >= 1.0) { return 1.0; }
+  var at = lampAt;
+  var light = lampLight;
+  var key = 0u;
+  for (var i = 1u; i < 10u; i++) { if (share >= at[i]) { key = i; } }
+  return mix(light[key], light[key + 1u], (share - at[key]) / (at[key + 1u] - at[key]));
+}
+
 // A grain parked off screen with no light, for grains a chapter does not use this frame.
 fn hiddenGrain(corner: u32) -> ParticleOutput {
   return projectGrain(corner, vec3f(3.0, 3.0, 1.0), 1.0, 0.0);
@@ -1570,7 +1585,7 @@ fn ringForm(design: f32, shape: f32, shapeStart: f32, seed: vec2f, r: vec4f, orb
       && abs(abs(across) - 0.85) < 0.1;
     let exposure = 0.18 + 0.32 * hash(vec2f(floor(strip / framePitch), 0.5));
     let inside = select(exposure, 2.2, onLine);
-    filmLight = mix(1.0, select(select(inside, 1.8, onRail), 0.0, hole), shape);
+    filmLight = mix(1.0, select(select(inside, 1.8, onRail), 0.0, hole), shape) * mix(1.0, projector(), 0.7);
   }
   // The pixel and string rings stay flat: spread in depth, they blur and lose their shape.
   let depthSpread = mix(0.23, select(select(select(0.23, 0.03, netRing || gridRing || filmRing), 0.03, waveRing), 0.02, pixelRing), shape);
@@ -2227,7 +2242,7 @@ fn filmImage(p: vec2f, frameIndex: f32) -> f32 {
   let ramp = filmRamp(t);
   let far = smoothstep(inner, inner + 0.2, screenRadius);
   // Behind the film rings, the strips stay in the background.
-  let strength = 1.3 * light * (1.0 + 1.4 * ramp) * far * show;
+  let strength = 1.3 * light * (1.0 + 1.4 * ramp) * far * show * mix(1.0, projector(), 0.8);
   let position = vec2f(cos(angle) / aspect(), sin(angle)) * screenRadius;
   let pixels = (0.8 + 0.6 * screenRadius) * grainScale();
   var output = projectGrain(corner, vec3f(position, depth), pixels, strength);
@@ -2239,33 +2254,74 @@ fn filmImage(p: vec2f, frameIndex: f32) -> f32 {
 // the lettering as the crisp words clear, glow faintly while the line is read, then scatter
 // outward with the ring as it passes the viewer. The words stay in the page, so they remain
 // crisp and readable; the grains only carry them in and out.
-@group(1) @binding(6) var<storage, read> lineView: array<vec4f>; // Five line frames (centre in clip space, width and height scale), then targets (offset from the centre, line, in use).
+@group(1) @binding(6) var<storage, read> lineView: array<vec4f>; // Five line frames (centre in clip space, width and height scale), five entrances (which way letters come in, or none; one em in clip space), then targets (offset from the centre, line, and 1 plus its landing time from the line's first frame).
 override lineCopies: u32;
 const storyLines = 5u;
-// Each line's letters enter their own way (styles.css, data-voice). Grains land in step: after a
-// lag from the line's first frame, sweeping left to right over the time its letters take to enter.
-const lineLag = array<f32, 5>(0.3, 0.45, 0.35, 0.2, 0.55);
-const lineSweep = array<f32, 5>(0.25, 0.75, 0.85, 1.15, 0.0);
+
+// Where a letter is on its way in, from its settled place, in em (y up), at a time since it set out. One way
+// for each ring, with the heights, times and easing, cubic-bezier(.3, 0, .4, 1), of its entrance in styles.css.
+fn entranceEase(x: f32) -> f32 {
+  var s = x;
+  for (var i = 0; i < 4; i++) {
+    let r = 1.0 - s;
+    let error = 0.9 * r * r * s + 1.2 * r * s * s + s * s * s - x;
+    s = clamp(s - error / max(0.2, 0.9 * r * r + 0.6 * r * s + 1.8 * s * s), 0.0, 1.0);
+  }
+  return s * s * (3.0 - 2.0 * s);
+}
+
+fn keyed(share: f32, at: array<f32, 8>, values: array<f32, 8>) -> f32 {
+  var times = at;
+  var heights = values;
+  let now = clamp(share, 0.0, 1.0);
+  var key = 0u;
+  for (var i = 1u; i < 7u; i++) { if (now >= times[i]) { key = i; } }
+  let x = clamp((now - times[key]) / max(0.0001, times[key + 1u] - times[key]), 0.0, 1.0);
+  return mix(heights[key], heights[key + 1u], entranceEase(x));
+}
+
+const stringAt = array<f32, 8>(0.0, 0.22, 0.42, 0.62, 0.80, 1.0, 1.0, 1.0);
+const stringSwing = array<f32, 8>(0.42, 0.17, 0.27, 0.08, 0.13, 0.0, 0.0, 0.0);
+const bounceAt = array<f32, 8>(0.0, 0.40, 0.58, 0.74, 0.87, 1.0, 1.0, 1.0);
+const bounceHeight = array<f32, 8>(1.1, 0.0, 0.28, 0.0, 0.08, 0.0, 0.0, 0.0);
+fn letterShift(entrance: u32, since: f32, letter: f32, phase: f32) -> vec2f {
+  // Every grain swings on its own, so together they fill the same narrowing blur as the letter.
+  if (entrance == 1u) { return vec2f(0.0, sin(tau * (phase + 3.0 * since)) * keyed(since / 2.4, stringAt, stringSwing)); }
+  if (entrance == 2u) {
+    let angle = letter * 2.399963;
+    let reach = 0.6 + 0.5 * ((letter * 7.0) % 5.0) / 4.0;
+    return vec2f(cos(angle), -sin(angle)) * reach * 1.9 * (1.0 - entranceEase(clamp(since / 1.25, 0.0, 1.0)));
+  }
+  if (entrance == 3u) { return vec2f(0.0, keyed(since / 0.8, bounceAt, bounceHeight)); }
+  return vec2f(0.0); // Typed letters appear where they belong, and the last line grows as a whole.
+}
 
 @vertex fn lineVertex(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> ParticleOutput {
   let corner = stripCorner(vertex);
   let t = openingTime();
   let hidden = hiddenGrain(corner);
-  let goal = lineView[storyLines + index / lineCopies];
+  let goal = lineView[2u * storyLines + index / lineCopies];
   if (goal.w <= 0.0) {
     return hidden;
   }
-  let line = u32(goal.z);
+  let line = u32(goal.z) % 8u;
+  let letter = floor(goal.z / 8.0);
   let shape = lineView[line];
   let seed = vec2f(f32(index % 383u), f32(index / 383u)) + vec2f(2.9, 7.3);
   let roll = vec4f(hash(seed), hash(seed + vec2f(5.1, 1.7)), hash(seed + vec2f(9.3, 4.4)), hash(seed + vec2f(3.6, 8.8)));
   // The line shows from its ring's framing plus 0.6 s until 0.55 s before the next ring.
-  let landed = f32(line) * ringPassSeconds + 0.6 + lineLag[line] + (goal.w - 1.0) * lineSweep[line] + 0.12 * roll.w;
+  // Grains that belong to a letter join it as it sets out and then move as it does.
+  let entrance = lineView[storyLines + line];
+  let carried = entrance.x > 0.5;
+  let letterStart = f32(line) * ringPassSeconds + 0.6 + (goal.w - 1.0);
+  let landed = letterStart + 0.12 * roll.w + select(0.0, 0.10, carried);
   let start = landed - 0.75 - 0.35 * roll.x;
   let leave = f32(line) * ringPassSeconds + ringPassSeconds - 0.55;
   let travel = clamp((t - start) / (landed - start), 0.0, 1.0);
-  let gone = clamp((t - leave - 0.1 * roll.z) / 0.9, 0.0, 1.0);
-  if (travel <= 0.0 || gone >= 1.0) {
+  // Letters turn to dust one after another, 55 ms apart, as they fade in the page.
+  let depart = leave + select(0.25 * roll.x, letter * 0.055, carried) + 0.45 * roll.z;
+  let gone = clamp((t - depart) / (0.75 + 0.55 * roll.w), 0.0, 1.0);
+  if (travel <= 0.0 || gone >= 1.0 || (index % lineCopies >= 2u && t < leave)) {
     return hidden;
   }
   let ratio = aspect();
@@ -2273,19 +2329,26 @@ const lineSweep = array<f32, 5>(0.25, 0.75, 0.85, 1.15, 0.0);
   let ringReach = 1.58 / max(0.06, mediaPlaneDepth(f32(line)));
   let angle0 = tau * roll.y;
   let source = vec2f(cos(angle0), sin(angle0)) * ringReach * (1.0 + 0.08 * (roll.z - 0.5));
-  let landing = vec2f((shape.x + goal.x * shape.z) * ratio, shape.y + goal.y * shape.w)
+  let shift = letterShift(u32(entrance.x), t - letterStart, letter, roll.y) * entrance.y;
+  let landing = vec2f((shape.x + goal.x * shape.z) * ratio + shift.x * shape.z, shape.y + (goal.y + shift.y) * shape.w)
     + (vec2f(roll.z, roll.w) - 0.5) * 0.003;
   let ease = travel * travel * (3.0 - 2.0 * travel);
   let swirl = 0.5 * sin(0.5 * tau * ease);
-  // Scatter outward and speed up, the way the ring passes the viewer.
+  // Each grain slips off its stroke, turns in the air and drifts outward, the way the ring passes the viewer.
   let outward = normalize(landing + vec2f(0.0001, 0.0)) * (0.3 + 0.7 * roll.y);
-  let point = landing + rotate(source - landing, swirl) * (1.0 - ease) + outward * gone * gone * 0.9;
+  let parting = 0.42 * gone * sqrt(gone);
+  let curl = tau * roll.x + 5.0 * landing.x + 4.0 * gone;
+  let waft = vec2f(cos(curl), 0.5 + sin(curl)) * 0.085 * gone * (0.4 + roll.w);
+  let point = landing + rotate(source - landing, swirl) * (1.0 - ease) + outward * parting + waft;
   let flying = 1.0 - step(1.0, travel);
   let fresh = (1.0 - smoothstep(landed, landed + 0.6, t)) * (1.0 - flying);
   let shimmer = 0.75 + 0.25 * sin(3.0 * t + tau * roll.x);
   let resting = 0.32 * shimmer * (1.0 - flying);
-  let light = (1.2 * flying + 1.4 * fresh + resting + 0.8 * gone) * (1.0 - gone) * smoothstep(0.0, 0.1, travel);
-  let pixels = 0.75 * grainScale();
+  // As its letter fades a grain takes over its light, then goes out in the air.
+  let dust = smoothstep(leave, leave + 0.35, t) * smoothstep(depart - 0.25, depart + 0.1, t);
+  let lamp = select(1.0, projector(), entrance.x > 4.5);
+  let light = lamp * (1.2 * flying + 1.4 * fresh + resting + 2.4 * dust) * (1.0 - gone) * smoothstep(0.0, 0.1, travel);
+  let pixels = (0.75 + 0.55 * dust * roll.y) * grainScale();
   var output = projectGrain(corner, vec3f(point.x / ratio, point.y, 0.5), pixels, light);
   output.tint = paleGold;
   return output;

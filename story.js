@@ -39,6 +39,7 @@
     if (line.querySelector('.stage-story-glyph')) return;
     const text = line.textContent;
     line.textContent = '';
+    const middle = (text.replaceAll(' ', '').length - 1) / 2;
     let index = 0;
     let word = null;
     for (const character of text) {
@@ -58,6 +59,7 @@
       const angle = index * 2.399963;
       const reach = 0.6 + 0.5 * ((index * 7) % 5) / 4;
       glyph.style.setProperty('--i', index);
+      glyph.style.setProperty('--c', Math.abs(index - middle));
       glyph.style.setProperty('--dx', `${(Math.cos(angle) * reach).toFixed(2)}em`);
       glyph.style.setProperty('--dy', `${(Math.sin(angle) * reach).toFixed(2)}em`);
       word.append(glyph);
@@ -92,7 +94,7 @@
     if (!korean) return;
     // Fetch the Korean faces now, during the entry, so the first line is not set in a fallback.
     const text = story.textContent;
-    document.fonts?.load('400 40px "Noto Serif KR"', text).catch(() => {});
+    document.fonts?.load('400 40px "Diphylleia"', text).catch(() => {});
     document.fonts?.load("400 32px 'SEM Play Dots'", text).catch(() => {});
   }
 

@@ -26,6 +26,9 @@ const coverSurface = detail.querySelector('.project-cover-surface');
 const goldCover = coverSurface.querySelector('.project-cover-gold');
 const detailCoverImage = detail.querySelector('img.project-detail-cover');
 const detailCoverVideo = detail.querySelector('video.project-detail-cover');
+const detailVideoPlay = detail.querySelector('.project-video-play');
+const detailDate = detail.querySelector('.project-detail-date');
+const detailVideoDescription = detail.querySelector('.project-video-description');
 let detailCover = detailCoverImage;
 const detailSummary = detail.querySelector('.project-detail-summary');
 const detailClose = detail.querySelector('.project-detail-close');
@@ -41,6 +44,7 @@ let detailIndex = -1;
 let detailMusicChapter = 0;
 let detailReturnFocus;
 let folding = false;
+let resumeMusicAfterVideo = false;
 
 const portfolioContent = '#entrance, #works, .project-detail, #collection-footer';
 document.addEventListener('copy', event => {
@@ -86,7 +90,7 @@ document.addEventListener('click', event => {
 // Use the projected WebGPU geometry, or the existing artwork in a direct gallery view.
 function cardBounds(index) {
   if (entrance.hidden) {
-    return previewWorks[index]?.querySelector(':is(.app-list-cover, .game-list-cover)')?.getBoundingClientRect();
+    return previewWorks[index]?.querySelector(':is(.app-list-cover, .game-list-cover, .video-list-cover)')?.getBoundingClientRect();
   }
   return projectList.children[index]?.getBoundingClientRect();
 }
@@ -141,9 +145,9 @@ function resetCoverTransition() {
 
 function paintGoldCover(work) {
   const i = Number(work.dataset.projectArt);
-  if (!goldAtlas.complete || !goldAtlas.naturalWidth || !Number.isInteger(i) || i < 0 || i > 7) return;
+  if (!goldAtlas.complete || !goldAtlas.naturalWidth || !Number.isInteger(i) || i < 0 || i >= 12) return;
   const cellWidth = goldAtlas.naturalWidth / 4;
-  const cellHeight = goldAtlas.naturalHeight / 2;
+  const cellHeight = goldAtlas.naturalHeight / 3;
   // Preserve the cell's full bleed. The shared rectangle supplies the changing crop.
   const x = (i % 4 + .005) * cellWidth;
   const y = (Math.floor(i / 4) + .005) * cellHeight;
@@ -383,6 +387,7 @@ function enterDetail(source, sourceTitle, fromNext, showGold) {
 
 async function foldDetail() {
   if (folding || !detail.open) return;
+  closeProjectVideo();
   const musicFrame = detailCase.querySelector('.music-listen-frame');
   if (musicFrame) musicFrame.removeAttribute('src');
   stopDetailPlayback();
@@ -462,6 +467,7 @@ function openProjectDetail(index, chapterIndex = 0, returnFocus) {
   const study = work.querySelector('.project-case-study');
   const musicChapter = chapterIndex > 0 && study?.content.querySelectorAll('.music-case-section')[chapterIndex - 1];
   const fromNext = detail.open;
+  closeProjectVideo();
   const source = fromNext ? nextCover.getBoundingClientRect() : cardBounds(chapterIndex || index);
   const nextListCover = work.querySelector('.app-list-cover')?.getAttribute('src');
   const showGold = !musicChapter && (!fromNext || Boolean(nextListCover && nextCover.getAttribute('src') === nextListCover));
@@ -475,8 +481,21 @@ function openProjectDetail(index, chapterIndex = 0, returnFocus) {
   detailMusicChapter = musicChapter ? chapterIndex : 0;
   detailReturnFocus = returnFocus;
   detail.toggleAttribute('data-music-chapter-detail', Boolean(musicChapter));
-  const name = musicChapter ? musicChapter.querySelector('h3').textContent : work.querySelector('h2').textContent;
+  const heading = musicChapter ? musicChapter.querySelector('h3') : work.querySelector('h2');
+  const name = heading.textContent;
   detailTitle.textContent = name;
+  detailTitle.lang = heading.lang || (musicChapter ? study.lang : '');
+  const published = work.querySelector('.video-work-meta time');
+  detailDate.hidden = !published;
+  if (published) {
+    const time = detailDate.querySelector('time');
+    time.dateTime = published.dateTime;
+    time.textContent = published.textContent;
+  }
+  detailVideoPlay.dataset.youtube = study?.dataset.youtube ?? '';
+  const isVideo = Boolean(detailVideoPlay.dataset.youtube);
+  detailVideoPlay.hidden = !isVideo;
+  detail.toggleAttribute('data-case-video', isVideo);
   const feature = study?.dataset.featureVideo;
   // Body videos do not determine the geometry of the cover or the title.
   detail.toggleAttribute('data-feature-video', Boolean(feature));
@@ -544,8 +563,10 @@ function openProjectDetail(index, chapterIndex = 0, returnFocus) {
       video.removeAttribute('poster');
     }
   }
-  detailCase.replaceChildren(...(caseContent ? [caseContent] : []));
-  detailCase.hidden = !study;
+  detailCase.replaceChildren(...(caseContent && !isVideo ? [caseContent] : []));
+  detailCase.hidden = !study || isVideo;
+  detailVideoDescription.replaceChildren(...(caseContent && isVideo ? [caseContent] : []));
+  detailVideoDescription.hidden = !isVideo;
   const link = work.querySelector('.work-link[href]');
   detailLink.replaceChildren(...(link ? [link.cloneNode(true)] : []));
   const nextIndex = (index + 1) % previewWorks.length;
@@ -553,7 +574,10 @@ function openProjectDetail(index, chapterIndex = 0, returnFocus) {
   detailNext.hidden = previewWorks.length < 2;
   detailNext.querySelector('.project-next-number').textContent =
     'Next project — ' + formatProjectNumber(nextIndex + 1) + ' / ' + formatProjectNumber(previewWorks.length);
-  detailNext.querySelector('.project-next-title').textContent = next.querySelector('h2').textContent;
+  const nextTitle = detailNext.querySelector('.project-next-title');
+  const nextHeading = next.querySelector('h2');
+  nextTitle.textContent = nextHeading.textContent;
+  nextTitle.lang = nextHeading.lang;
   nextCover.hidden = !next.dataset.projectCover || detailNext.hidden;
   if (nextCover.hidden) nextCover.removeAttribute('src');
   else nextCover.src = next.dataset.projectCover;
@@ -563,6 +587,31 @@ function openProjectDetail(index, chapterIndex = 0, returnFocus) {
   enterDetail(source, sourceTitle, fromNext, showGold);
   startDetailPlayback();
 }
+
+function closeProjectVideo() {
+  const frame = coverSurface.querySelector('.project-video-frame');
+  if (!frame) return;
+  frame.remove();
+  detailVideoPlay.hidden = false;
+  const resume = resumeMusicAfterVideo;
+  resumeMusicAfterVideo = false;
+  if (resume && backgroundEnabled) playBackgroundSound();
+}
+
+detailVideoPlay.addEventListener('click', () => {
+  const player = document.createElement('iframe');
+  player.className = 'project-video-frame';
+  player.title = detailTitle.textContent;
+  player.referrerPolicy = 'strict-origin-when-cross-origin';
+  player.allow = 'autoplay; encrypted-media; picture-in-picture';
+  player.allowFullscreen = true;
+  player.src = 'https://www.youtube-nocookie.com/embed/' + detailVideoPlay.dataset.youtube + '?autoplay=1&playsinline=1';
+  resumeMusicAfterVideo = backgroundEnabled && !introMusic.paused;
+  introMusic.pause();
+  coverSurface.append(player);
+  detailVideoPlay.hidden = true;
+  player.focus();
+});
 
 detailCase.addEventListener('click', event => {
   const button = event.target.closest('.music-listen-toggle');
@@ -601,6 +650,7 @@ detailNext.addEventListener('click', () => {
   detailClose.focus({ preventScroll: true });
 });
 detail.addEventListener('close', () => {
+  closeProjectVideo();
   detailCase.querySelector('.music-listen-frame')?.remove();
   resetCoverTransition();
   detailReveals?.disconnect();
@@ -655,8 +705,19 @@ works.addEventListener('click', (event) => {
   openProjectDetail(previewWorks.indexOf(work));
 });
 
+function setDeckLabel(element, label) {
+  element.replaceChildren(...label.split(/(\p{Script=Hangul}+)/u).map((part, index) => {
+    if (index % 2 === 0) return part;
+    const letters = document.createElement('span');
+    letters.className = 'deck-hangul';
+    letters.textContent = part;
+    return letters;
+  }));
+}
+
 stage.addEventListener('entrance:project-focus', ({ detail: index }) => {
-  const name = projectList.children[index]?.querySelector('.stage-project-title')?.textContent;
+  const title = projectList.children[index]?.querySelector('.stage-project-title');
+  const name = title?.textContent;
   if (!name) return;
   if (projectLinks.hasAttribute('data-music-deck')) {
     musicDeckPosition = index;
@@ -666,8 +727,8 @@ stage.addEventListener('entrance:project-focus', ({ detail: index }) => {
       });
     }
   }
-  deckHeading.textContent = name;
-  deckHeading.style.setProperty('--deck-title-scale', Math.min(12, 86 / Math.max(6, name.length)));
+  setDeckLabel(deckHeading, name);
+  deckHeading.lang = title.lang;
   deckCount.textContent = formatProjectNumber(index + 1) + ' / ' + formatProjectNumber(projectList.children.length);
   if (matchMedia('(min-width: 641px)').matches
       && !reduceMotion.matches) {
@@ -732,7 +793,7 @@ function createMusicDeck(work) {
       chooser.dataset.projectIndex = index;
       projectIndex.append(chooser);
     }
-    chooser.textContent = index === 0 ? 'Overview' : item.querySelector('.stage-project-title').textContent;
+    setDeckLabel(chooser, index === 0 ? 'Overview' : item.querySelector('.stage-project-title').textContent);
   });
 }
 document.addEventListener('keydown', event => {
@@ -766,10 +827,16 @@ let musicGain;
 let musicHasPlayed = false;
 let pendingMusicFade = 0;
 let musicFadeFrame = 0;
+// The intro has only its own ambience. The music waits, already unlocked by the Enter press, and comes in
+// from its beginning once the home scene has arrived.
+let musicHeld = false;
+const homeFadeSeconds = 2.8;
+const landingFadeSeconds = 6;
 const musicFadeCurve = Float32Array.from({ length: 33 }, (_, index) =>
   0.5 * (1 - Math.cos(Math.PI * index / 32)));
 
 introMusic.addEventListener('playing', () => {
+  if (musicHeld) return;
   if (!pendingMusicFade) return;
   const seconds = pendingMusicFade;
   pendingMusicFade = 0;
@@ -799,6 +866,10 @@ function playBackgroundSound() {
   soundStarted = true;
   syncSoundButtons();
   if (!backgroundEnabled) return;
+  if (coverSurface.querySelector('.project-video-frame')) {
+    resumeMusicAfterVideo = true;
+    return;
+  }
   if (effectsAllowed && !reduceMotion.matches) introEffects?.arm();
   if (!introMusic.hasAttribute('src')) introMusic.src = introMusic.dataset.src;
   else if (introMusic.error) introMusic.load();
@@ -812,12 +883,40 @@ function playBackgroundSound() {
     } else {
       introMusic.volume = 0;
     }
-    pendingMusicFade = musicHasPlayed ? 0.22 : 2.5;
+    pendingMusicFade = musicHeld ? 0 : musicHasPlayed ? 0.22 : 2.5;
     introMusic.play().catch((error) => {
       if (error.name !== 'AbortError' && !effectsAllowed) silenceBackgroundSound();
     });
   }
 }
+
+function releaseMusic(seconds = homeFadeSeconds) {
+  if (!musicHeld) return;
+  musicHeld = false;
+  introEffects?.endIntro(4);
+  if (!backgroundEnabled || !soundStarted) return;
+  if (introMusic.paused) {
+    playBackgroundSound();
+    return;
+  }
+  introMusic.currentTime = 0;
+  musicHasPlayed = true;
+  if (musicGain) {
+    const now = musicGain.context.currentTime;
+    musicGain.gain.cancelScheduledValues(0);
+    musicGain.gain.setValueCurveAtTime(musicFadeCurve, now, seconds);
+  } else {
+    // Volume cannot be curved here, so a fresh start runs the same fade as a first play.
+    introMusic.pause();
+    playBackgroundSound();
+  }
+}
+// The sand touching the disc is where home begins: the music's first chord grows out of that landing, slowly
+// enough to have no start of its own. The captions are only a fallback for paths that skip the fall.
+introEffects?.on('touch', () => releaseMusic(landingFadeSeconds));
+new MutationObserver(() => {
+  if (stage.hasAttribute('data-captions') || stage.dataset.renderer === 'fallback') releaseMusic();
+}).observe(stage, { attributes: true, attributeFilter: ['data-captions', 'data-renderer'] });
 
 function silenceBackgroundSound() {
   backgroundEnabled = false;
@@ -881,6 +980,7 @@ async function enterPortfolio() {
   if (stage.dataset.entry !== 'waiting' || entryQueued) return;
   // Unlock the background track and visual cues in the Enter gesture.
   effectsAllowed = stage.dataset.renderer !== 'fallback';
+  musicHeld = effectsAllowed && !reduceMotion.matches && !stage.hasAttribute('data-captions');
   playBackgroundSound();
   if (stage.dataset.renderer === 'pending') {
     entryQueued = true;
@@ -908,6 +1008,7 @@ stage.querySelectorAll('.stage-entry-skip').forEach((button) => {
     entrance.focus({ preventScroll: true });
     finishEntry('skipped');
     if (!soundStarted) playBackgroundSound();
+    else releaseMusic(1.8);
   });
 });
 
@@ -945,7 +1046,8 @@ function showPreview(index, restoreFocus = false) {
         cover.src = listingCover;
         cover.decode().catch(() => {});
       }
-      const name = work.querySelector('h2').textContent;
+      const heading = work.querySelector('h2');
+      const name = heading.textContent;
       const original = work.querySelector('.work-link[href]');
       const item = document.createElement('li');
       item.dataset.projectArt = work.dataset.projectArt ?? '-1';
@@ -954,10 +1056,12 @@ function showPreview(index, restoreFocus = false) {
         : document.createElement(stage.dataset.renderer === 'webgpu' ? 'button' : 'span');
       if (target instanceof HTMLButtonElement) target.type = 'button';
       target.classList.add('stage-project-trigger');
-      target.setAttribute('aria-label', 'View ' + name);
+      target.setAttribute('aria-label', heading.lang === 'ko' ? name + ' 보기' : 'View ' + name);
+      target.lang = heading.lang;
       const label = document.createElement('span');
       label.className = 'stage-project-title';
       label.textContent = name;
+      label.lang = heading.lang;
       target.append(label);
       const action = document.createElement('span');
       action.className = 'stage-deck-action';
@@ -967,7 +1071,8 @@ function showPreview(index, restoreFocus = false) {
       const chooser = document.createElement('button');
       chooser.type = 'button';
       chooser.dataset.projectIndex = projectIndex.children.length;
-      chooser.textContent = name;
+      setDeckLabel(chooser, name);
+      chooser.lang = heading.lang;
       projectIndex.append(chooser);
       item.append(target);
       projectList.append(item);

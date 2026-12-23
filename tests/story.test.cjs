@@ -159,21 +159,21 @@ test('the globe in the top right corner switches the language and keeps the choi
   assert.match(readFileSync('renderer/renderer.js', 'utf8'), /const key = \[view\.width, view\.height, story\?\.lang\]\.join\(\);/);
 });
 
-test('Korean lines are set a fifth smaller, so they read the size of the English ones', () => {
+test('Korean lines are set a little smaller, so they read the size of the English ones', () => {
   const styles = readFileSync('styles.css', 'utf8');
-  assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-line \{ font-size: calc\(clamp\(28px, min\(3\.6vw, 5\.6vh\), 52px\) \* \.8\); \}/);
+  assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-line \{ font-size: calc\(clamp\(28px, min\(3\.6vw, 5\.6vh\), 52px\) \* \.94\); \}/);
   assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-reach \{ font-style: normal; font-weight: 400; \}/);
 });
 
 test('the Korean story keeps each ring\'s type: a serif, and dots for the game line', () => {
   const styles = readFileSync('styles.css', 'utf8');
-  assert.match(styles, /family=Noto\+Serif\+KR:wght@200\.\.900/);
+  assert.match(styles, /family=Diphylleia&family=Noto\+Serif\+KR:wght@200\.\.900/);
   assert.match(styles, /font-family: 'SEM Play Dots';\n  src: url\('assets\/fonts\/sem-play-dots\.woff'\)/);
   assert.doesNotMatch(styles, /galmuri/i);
   const story = readFileSync('story.js', 'utf8');
-  assert.match(story, /document\.fonts\?\.load\('400 40px "Noto Serif KR"', text\)/);
+  assert.match(story, /document\.fonts\?\.load\('400 40px "Diphylleia"', text\)/);
   assert.match(story, /document\.fonts\?\.load\("400 32px 'SEM Play Dots'", text\)/);
-  assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-line,\n\.stage-story:lang\(ko\) \.stage-story-reach \{ font-family: Newsreader, 'Noto Serif KR'/);
+  assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-line,\n\.stage-story:lang\(ko\) \.stage-story-reach \{ font-family: Newsreader, 'Diphylleia', 'Noto Serif KR'/);
   assert.match(styles, /\.stage-story:lang\(ko\) \.stage-story-line\[data-voice="play"\] \{\n  font-family: 'SEM Play Dots'/);
 });
 
@@ -190,7 +190,8 @@ test('the cut-down game font holds every glyph of the Korean game line', () => {
 
 test('Korean lines move as far and last as long as the English ones, and Enter reads 들어가기', () => {
   const styles = readFileSync('styles.css', 'utf8');
-  assert.doesNotMatch(styles, /calc\(var\(--i\) \* \d+ms(?! \* var\(--pace, 1\))/);
+  // Leaving is timed in seconds shared with the grains, so only entrances follow the pace.
+  assert.doesNotMatch(styles.replace(/animation: ko-dust [^;]*;/, ''), /calc\(var\(--i\) \* \d+ms(?! \* var\(--pace, 1\))/);
   assert.match(styles, /translateY\(calc\(-\.07em \* var\(--fx, 1\)\)\)/);
   assert.match(styles, /translateY\(calc\(-1\.1em \* var\(--fx, 1\)\)\)/);
   assert.match(styles, /translate\(calc\(var\(--dx\) \* var\(--fx, 1\)\), calc\(var\(--dy\) \* var\(--fx, 1\)\)\)/);
@@ -204,5 +205,19 @@ test('the opening words are near white with a warm light, in every voice', () =>
   assert.match(css, /\.stage-story-line \{\s+color: #fffaf0;/);
   assert.match(css, /\.stage-story-name \{\s+color: #fffaf0;/);
   // The afterimage animation ends on the same light as the other lines.
-  assert.equal(css.match(/var\(--line-light\)/g).length, 3);
+  assert.equal(css.replace(/@keyframes ko-string \{[\s\S]*?\n\}/, '').match(/var\(--line-light\)/g).length, 3);
+  // The ringing letters keep that light under their blur at every step.
+  assert.equal(css.match(/@keyframes ko-string \{[\s\S]*?\n\}/)[0].match(/, var\(--line-light\); \}/g).length, 6);
+});
+
+test('Korean lines share one size and one exit, and each arrives the way of its ring', () => {
+  const styles = readFileSync('styles.css', 'utf8');
+  const korean = styles.slice(styles.indexOf('/* Every Korean line has one size'), styles.indexOf('/* About us: the stone'));
+  assert.match(korean, /\.stage-story:lang\(ko\) \.stage-story-line \{\n  font-size: clamp\(29px, min\(3\.75vw, 5\.9vh\), 56px\);/);
+  assert.equal(styles.split('font-size: clamp(29px, min(3.75vw, 5.9vh), 56px);').length, 3, 'the game line has the same size');
+  for (const [voice, movement] of [['vibration', 'ko-string'], ['place', 'ko-join']]) {
+    assert.match(korean, new RegExp(`data-voice="${voice}"\\]\\.is-active \\.stage-story-glyph \\{\\n  animation: ${movement} `));
+  }
+  assert.match(korean, /data-voice="stays"\]\.is-active \{ animation: ko-screen /);
+  assert.doesNotMatch(korean, /voice-bounce/, 'only the game bounces');
 });

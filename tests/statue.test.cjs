@@ -41,6 +41,17 @@ test('the figure stays inside the right edge on phones, tablets and wide screens
   }
 });
 
+test('the touch figure stands within the floor wave in portrait and landscape', () => {
+  for (const [width, height, scale] of [[320, 568, 42], [390, 844, 52], [667, 375, 43], [820, 1180, 82], [1180, 820, 78]]) {
+    const spot = { compact: true, scale, z: -3.4, waveReach: 5.05 };
+    const floorY = height * 0.6;
+    const { x, y, size } = statue.placeFigure(width, height, floorY, spot);
+    assert.ok(Math.hypot((x - width / 2) / scale, spot.z) <= spot.waveReach + 1e-9);
+    assert.ok(x + size * 0.36 <= width);
+    assert.ok(Math.abs(y + size * (0.884 - 0.5) - floorY) < 1e-9);
+  }
+});
+
 test('the picture is traced once, away from the frames that follow, and drawn into the scene behind the icons', () => {
   const source = readFileSync('renderer/statue.js', 'utf8');
   assert.match(source, /if \(!coming && ready\?\.size !== size/);

@@ -1,7 +1,7 @@
 @import url("https://fonts.googleapis.com/css2?family=Geist:wght@350;450&family=Inter:wght@500;600&family=Pixelify+Sans:wght@400..700&family=Newsreader:ital,opsz,wght@0,6..72,200..800;1,6..72,200..800&display=swap");
 @import url("https://api.fontshare.com/v2/css?f[]=satoshi@400,500&display=swap");
 /* Korean opening story: a variable serif beside Newsreader. */
-@import url("https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@200..900&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Diphylleia&family=Noto+Serif+KR:wght@200..900&display=swap");
 /* The Korean game line: the DOS-era Sam3KRFont by Damheo Lee (MIT, assets/fonts/sem-play-dots-LICENSE.txt),
    cut down to the line's own glyphs (about 1 KB) and renamed as its reserved name asks. Changing
    the line's Korean words means cutting the font again (진행상황.md). */
@@ -485,6 +485,8 @@ html[data-custom-pointer] * { cursor: none; }
   user-select: none;
 }
 .resonance-stage[data-deck] .stage-project-links {
+  --deck-ui-size: clamp(.8125rem, 1vw, 1.0625rem);
+  --deck-mobile-text-gap: 12px;
   inset: 0;
   width: auto;
   padding: 0;
@@ -553,11 +555,20 @@ html[data-custom-pointer] * { cursor: none; }
   margin: 0;
   transform: translateX(-50%);
   color: #f3e5ca;
-  font: 350 clamp(2rem, min(calc(var(--deck-title-scale, 7) * 1vw), 21vh), 12rem)/1 "Geist", "Helvetica Neue", "Satoshi", sans-serif;
+  font: 350 clamp(1.75rem, min(4.8vw, 8svh), 5.5rem)/1.06 "Geist", "Helvetica Neue", sans-serif;
   letter-spacing: -.03em;
   text-align: center;
   text-wrap: balance;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   text-shadow: 0 3px 24px #090705;
+}
+
+.stage-project-links .deck-hangul {
+  /* Match the visible height of Geist and Satoshi when the system draws Hangul. */
+  font-size: .84em;
+  line-height: 0;
+  vertical-align: .05em;
 }
 
 .resonance-stage[data-deck-ready] .stage-deck-details {
@@ -568,7 +579,7 @@ html[data-custom-pointer] * { cursor: none; }
   gap: .3em;
   transform: translateY(-50%);
   color: #eadcc0;
-  font: 500 clamp(.8125rem, 1.16vw, 1.4rem)/1.3 "Satoshi", system-ui, sans-serif;
+  font: 500 var(--deck-ui-size)/1.3 "Satoshi", system-ui, sans-serif;
 }
 .stage-deck-count {
   color: #b5a484;
@@ -579,6 +590,7 @@ html[data-custom-pointer] * { cursor: none; }
   top: 50%;
   right: 5.6%;
   display: grid;
+  gap: .3rem;
   justify-items: end;
   transform: translateY(-50%);
   max-width: 17%;
@@ -592,7 +604,7 @@ html[data-custom-pointer] * { cursor: none; }
   padding: 0 0 0 10px;
   color: #b5a484;
   text-align: right;
-  font: 400 clamp(.8125rem, 1vw, 1.2rem)/1.4 "Satoshi", system-ui, sans-serif;
+  font: 400 var(--deck-ui-size)/1.4 "Satoshi", system-ui, sans-serif;
   letter-spacing: .01em;
   overflow-wrap: anywhere;
 }
@@ -616,17 +628,17 @@ html[data-custom-pointer] * { cursor: none; }
   border-radius: .2rem;
   color: #fff0ce;
   background: rgb(18 15 11 / .9);
-  font-size: clamp(.6875rem, 1vw, .875rem);
+  font: 400 var(--deck-ui-size)/1.4 "Satoshi", system-ui, sans-serif;
 }
 
 @media (max-width: 640px) {
   .resonance-stage[data-deck-ready] .stage-deck-heading {
-    bottom: calc(50% + var(--deck-card-half-height, 26.67vw) + clamp(12px, 2.5vw, 20px));
+    bottom: calc(50% + var(--deck-card-half-height, 26.67vw) + 14px);
     width: 88%;
-    font-size: clamp(1.65rem, calc(var(--deck-title-scale, 7) * 1.5vw), 4rem);
+    font-size: clamp(1.375rem, min(7.2vw, 5.2svh), 2.375rem);
   }
   .resonance-stage[data-deck-ready] .stage-deck-details {
-    top: calc(50% + var(--deck-card-half-height, 26.67vw) + clamp(12px, 2.5vw, 20px));
+    top: calc(50% + var(--deck-card-half-height, 26.67vw) + var(--deck-mobile-text-gap));
     left: calc(50% - var(--deck-card-half-width, 40vw));
     transform: none;
   }
@@ -690,6 +702,11 @@ html:has(.project-detail[open]) { overflow: hidden; }
   text-wrap: balance;
   overflow-wrap: anywhere;
 }
+.project-detail[data-case-video] h2 {
+  max-width: 18ch;
+  font-size: clamp(2rem, 8.4vw, 6.5rem);
+  word-break: keep-all;
+}
 .project-cover-surface { position: relative; }
 .project-cover-gold {
   position: absolute;
@@ -702,6 +719,27 @@ html:has(.project-detail[open]) { overflow: hidden; }
   pointer-events: none;
 }
 .project-cover-gold[hidden] { display: none; }
+.project-video-play:not([hidden]) {
+  position: absolute;
+  inset: auto auto clamp(.75rem, 3vw, 2rem) clamp(.75rem, 3vw, 2rem);
+  min-height: 44px;
+  padding: .55em 1em;
+  border: 1px solid rgb(255 240 212 / .55);
+  border-radius: 2em;
+  background: #18130f;
+  color: var(--ink);
+  font: inherit;
+}
+.project-video-play span { margin-inline-start: .4em; }
+.project-video-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: inherit;
+  background: #000;
+}
 @media (max-width: 700px) {
   .project-cover-gold { border-radius: 5% / 7.5%; }
 }
@@ -732,6 +770,10 @@ video.project-detail-cover,
   grid-template-columns: 1fr 1fr;
   margin: 0;
   font-variant-numeric: tabular-nums;
+}
+.project-detail-meta:has(.project-detail-date:not([hidden])) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .6rem;
 }
 .project-detail-meta dt,
 .project-next-number {
@@ -854,6 +896,12 @@ video.project-detail-cover,
   text-align: center;
   word-break: keep-all;
 }
+#panel-video .video-list-cover {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.video-work-meta { font-variant-numeric: tabular-nums; }
 .case-study[data-case-kind="apps"] img {
   border-radius: clamp(.7rem, 1.56vw, 1.65rem);
 }
@@ -938,6 +986,36 @@ video.project-detail-cover,
   }
 }
 
+
+.project-detail[data-case-video] .project-detail-summary {
+  margin-bottom: clamp(2.5rem, 7vw, 5rem);
+  row-gap: 1rem;
+}
+.project-detail[data-case-video] .project-detail-description {
+  margin: 0;
+  max-width: 32ch;
+}
+.project-detail[data-case-video] .video-case-notes > p {
+  max-width: 62ch;
+  margin: 0;
+  color: var(--quiet);
+  font-size: clamp(1rem, 1.55vw, 1.3rem);
+  line-height: 1.7;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 861px) {
+  .project-detail[data-case-video] .project-detail-meta,
+  .project-detail[data-case-video] .project-detail-link { grid-column: 1 / span 4; }
+  .project-detail[data-case-video] .project-detail-description,
+  .project-detail[data-case-video] .project-video-description { grid-column: 5 / -1; }
+  .project-detail[data-case-video] .project-detail-description { grid-row: 1; }
+  .project-detail[data-case-video] .project-video-description { grid-row: 2; }
+}
+@media (max-width: 860px) {
+  .project-detail[data-case-video] .project-video-description { grid-row: 3; }
+  .project-detail[data-case-video] .project-detail-link { grid-row: 4; }
+}
 
 /* Music unfolds the shared portfolio into a readable, in-page record. */
 .project-detail[data-case-editorial] .music-case-study {
@@ -1657,11 +1735,10 @@ video.project-detail-cover,
   background: #15110ddc;
   font-size: 1.15rem;
 }
-.music-deck-controls .music-deck-full { padding: 0 .75rem; inline-size: auto; font-size: .72rem; }
-.music-deck-hint { font-size: .68rem; }
+.music-deck-controls .music-deck-full { padding: 0 .75rem; inline-size: auto; }
+.music-deck-controls .music-deck-full,
+.music-deck-hint { font: 400 var(--deck-ui-size, .8125rem)/1.4 "Satoshi", system-ui, sans-serif; }
 .music-deck-controls button:is(:hover,:focus-visible) { border-color: #f5bb86; }
-.resonance-stage[data-deck-ready] [data-music-deck] .stage-deck-index { gap: .38rem; }
-.resonance-stage[data-deck-ready] [data-music-deck] .stage-deck-index button { font-size: clamp(.7rem, .86vw, .96rem); }
 .resonance-stage[data-renderer="fallback"] .stage-project-links[data-music-deck] {
   inset: auto 18px 20px;
   width: auto;
@@ -1678,15 +1755,12 @@ video.project-detail-cover,
 }
 .resonance-stage[data-renderer="fallback"][data-music-preview] .stage-navigation { bottom: min(65svh, 468px); }
 @media (max-width: 640px) {
-  .resonance-stage[data-deck-ready] [data-music-deck] .stage-deck-details {
-    top: calc(50% + var(--deck-card-half-height, 26.67vw) + .4rem);
-  }
   .resonance-stage[data-deck-ready] .music-deck-controls:not([hidden]) {
-    top: calc(50% + var(--deck-card-half-height, 26.67vw) + 2.95rem);
+    top: calc(50% + var(--deck-card-half-height, 26.67vw) + var(--deck-mobile-text-gap) + 3rem);
   }
   .music-deck-controls button { min-inline-size: 44px; min-block-size: 44px; }
   .music-deck-hint { font-size: 0; }
-  .music-deck-hint::after { content: "Swipe"; font-size: .72rem; }
+  .music-deck-hint::after { content: "Swipe"; font-size: var(--deck-ui-size, .8125rem); }
 }
 
 
@@ -1694,19 +1768,6 @@ video.project-detail-cover,
 .resonance-stage[data-deck] .music-deck-tile:not([data-music-visible]) {
   visibility: hidden;
 }
-@media (max-width: 640px) {
-  .resonance-stage[data-deck-ready] [data-music-deck] .stage-deck-heading {
-    bottom: calc(100% - var(--music-card-top, 38%) + .9rem);
-  }
-  .resonance-stage[data-deck-ready] [data-music-deck] .stage-deck-details {
-    top: calc(var(--music-card-bottom, 63%) + .5rem);
-    left: var(--music-card-left, 8%);
-  }
-  .resonance-stage[data-deck-ready] [data-music-deck] .music-deck-controls:not([hidden]) {
-    top: calc(var(--music-card-bottom, 63%) + 3.2rem);
-  }
-}
-
 /* Clickable chapter covers carry the existing projected tile positions. */
 .stage-project-links[data-music-deck] .music-deck-tile .music-deck-trigger,
 .stage-project-links[data-music-deck] .music-deck-cover .music-deck-trigger {
@@ -1728,7 +1789,7 @@ video.project-detail-cover,
   position: absolute;
   inset: auto 5.5% 7% auto;
   padding: .37rem .66rem;
-  font: 500 clamp(.61rem, .8vw, .84rem)/1.15 "Satoshi", system-ui, sans-serif;
+  font: 500 var(--deck-ui-size, .8125rem)/1.15 "Satoshi", system-ui, sans-serif;
   letter-spacing: .03em;
   color: #f0d8ad;
   border: 1px solid #b48b54;
@@ -1779,15 +1840,14 @@ video.project-detail-cover,
 /* A Korean browser tells the story in Korean (story.js localize): Latin stays in Newsreader, Hangul
    takes the matching serif, and the game line keeps its dots. */
 .stage-story:lang(ko) .stage-story-line,
-.stage-story:lang(ko) .stage-story-reach { font-family: Newsreader, 'Noto Serif KR', Georgia, serif; }
+.stage-story:lang(ko) .stage-story-reach { font-family: Newsreader, 'Diphylleia', 'Noto Serif KR', Georgia, serif; }
 /* Hangul fills the whole em where Latin letters stand at about seven tenths of it, so the Korean lines
-   are set a fifth smaller to read the same size as the English ones. */
-.stage-story:lang(ko) .stage-story-line { font-size: calc(clamp(28px, min(3.6vw, 5.6vh), 52px) * .8); }
+   are set a little smaller; Diphylleia's thin strokes want more size than a book serif would. */
+.stage-story:lang(ko) .stage-story-line { font-size: calc(clamp(28px, min(3.6vw, 5.6vh), 52px) * .94); }
 /* The movements are measured in em, so the smaller lines move them a quarter further and travel as
    far as the English ones; story.js paces fewer Korean letters to last as long (--pace). */
 .stage-story:lang(ko) .stage-story-line { --fx: 1.25; }
 .stage-story:lang(ko) .stage-story-line[data-voice="play"] { --fx: 1; }
-.stage-story:lang(ko) .stage-story-line[data-voice="stays"] { font-size: calc(clamp(32px, min(4.4vw, 6.8vh), 64px) * .8); }
 /* The serif has no italic and no light weight belongs under 18px, so the small line stands upright at 400. */
 .stage-story:lang(ko) .stage-story-reach { font-style: normal; font-weight: 400; }
 /* A bitmap face that ships one weight only. */
@@ -1795,9 +1855,89 @@ video.project-detail-cover,
   font-family: 'SEM Play Dots', 'Pixelify Sans', 'Courier New', monospace;
   font-weight: 400;
   font-synthesis-weight: none;
-  /* The dots stand as tall as the English pixel letters, at the English line's size. */
-  font-size: clamp(24px, min(3vw, 4.7vh), 44px);
+  /* The dots stand as tall as the English pixel letters, at the other lines' size. */
+  font-size: clamp(29px, min(3.75vw, 5.9vh), 56px);
 }
+
+/* Every Korean line has one size and leaves the same way, growing past the viewer; how it arrives belongs to
+   its ring. The grains that make up a letter move with it (letterShift in resonance.wgsl), so these heights,
+   times and the shared easing are written in both places, and a test compares them. */
+.stage-story:lang(ko) .stage-story-line {
+  font-size: clamp(29px, min(3.75vw, 5.9vh), 56px);
+  --fx: 1;
+}
+.stage-story:lang(ko) .stage-story-line:not([data-voice="play"]) {
+  font-weight: 400; /* Diphylleia ships one weight. */
+  font-synthesis-weight: none;
+  -webkit-text-stroke: .022em currentColor; /* So its thin strokes hold their own among the grains. */
+}
+.stage-story:lang(ko) .stage-story-line.is-active { animation: none; }
+.stage-story:lang(ko) .stage-story-line .stage-story-glyph {
+  opacity: 1;
+  transform: none;
+  transition: none;
+}
+.stage-story:lang(ko) .stage-story-line.is-active .stage-story-glyph { animation-timing-function: cubic-bezier(.3, 0, .4, 1); }
+/* Sound: a string set ringing. Each letter is seen as a vibrating string is, a blur as wide as its swing, which
+   swells and narrows like a held note until the letter stands still. It spreads from the middle; nothing jumps. */
+.stage-story:lang(ko) .stage-story-line[data-voice="vibration"].is-active .stage-story-glyph {
+  animation: ko-string 2.4s cubic-bezier(.3, 0, .4, 1) both;
+  animation-delay: calc(var(--c) * 90ms);
+}
+/* Place: letters come in from scattered points and find each other, as the net of lights joins up. */
+.stage-story:lang(ko) .stage-story-line[data-voice="place"].is-active .stage-story-glyph {
+  animation: ko-join 1.25s cubic-bezier(.3, 0, .4, 1) both;
+  animation-delay: calc(var(--i) * 34ms * var(--pace, 1));
+}
+/* Tools: typed one at a time behind a caret, like the digits round the disc (voice-type, voice-caret). */
+/* Scenes: a projector starting up. The words grow slowly from the middle of the frame while the lamp catches,
+   flickering in step with the film round them (projector in resonance.wgsl, the same times and light). */
+.stage-story:lang(ko) .stage-story-line[data-voice="stays"].is-active { animation: ko-screen 2.7s cubic-bezier(.3, .25, .45, 1) both; }
+.stage-story:lang(ko) .stage-story-line[data-voice="stays"].is-active .stage-story-glyph { animation: ko-lamp 2.7s linear both; }
+@keyframes ko-string {
+  0% { opacity: 0; text-shadow: 0 -0.42em 0.156em rgb(255 226 184 / 0), 0 -0.277em 0.156em rgb(255 226 184 / 0), 0 -0.139em 0.156em rgb(255 226 184 / 0), 0 0.139em 0.156em rgb(255 226 184 / 0), 0 0.277em 0.156em rgb(255 226 184 / 0), 0 0.42em 0.156em rgb(255 226 184 / 0), var(--line-light); }
+  22% { opacity: 0.8; text-shadow: 0 -0.17em 0.081em rgb(255 226 184 / 0.34), 0 -0.112em 0.081em rgb(255 226 184 / 0.272), 0 -0.056em 0.081em rgb(255 226 184 / 0.238), 0 0.056em 0.081em rgb(255 226 184 / 0.238), 0 0.112em 0.081em rgb(255 226 184 / 0.272), 0 0.17em 0.081em rgb(255 226 184 / 0.34), var(--line-light); }
+  42% { opacity: 0.9; text-shadow: 0 -0.27em 0.111em rgb(255 226 184 / 0.24), 0 -0.178em 0.111em rgb(255 226 184 / 0.192), 0 -0.089em 0.111em rgb(255 226 184 / 0.168), 0 0.089em 0.111em rgb(255 226 184 / 0.168), 0 0.178em 0.111em rgb(255 226 184 / 0.192), 0 0.27em 0.111em rgb(255 226 184 / 0.24), var(--line-light); }
+  62% { opacity: 1; text-shadow: 0 -0.08em 0.054em rgb(255 226 184 / 0.32), 0 -0.053em 0.054em rgb(255 226 184 / 0.256), 0 -0.026em 0.054em rgb(255 226 184 / 0.224), 0 0.026em 0.054em rgb(255 226 184 / 0.224), 0 0.053em 0.054em rgb(255 226 184 / 0.256), 0 0.08em 0.054em rgb(255 226 184 / 0.32), var(--line-light); }
+  80% { opacity: 1; text-shadow: 0 -0.13em 0.069em rgb(255 226 184 / 0.2), 0 -0.086em 0.069em rgb(255 226 184 / 0.16), 0 -0.043em 0.069em rgb(255 226 184 / 0.14), 0 0.043em 0.069em rgb(255 226 184 / 0.14), 0 0.086em 0.069em rgb(255 226 184 / 0.16), 0 0.13em 0.069em rgb(255 226 184 / 0.2), var(--line-light); }
+  100% { opacity: 1; text-shadow: 0 0em 0.03em rgb(255 226 184 / 0), 0 -0em 0.03em rgb(255 226 184 / 0), 0 -0em 0.03em rgb(255 226 184 / 0), 0 0em 0.03em rgb(255 226 184 / 0), 0 0em 0.03em rgb(255 226 184 / 0), 0 0em 0.03em rgb(255 226 184 / 0), var(--line-light); }
+}
+@keyframes ko-join {
+  0% { opacity: 0; transform: translate(calc(var(--dx) * 1.9), calc(var(--dy) * 1.9)); }
+  45% { opacity: 1; }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes ko-screen {
+  0% { opacity: 1; transform: scale(.35); filter: blur(4px); }
+  45% { filter: blur(0); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
+}
+/* Leaving, a line keeps growing while its letters turn to dust one after another; each letter's grains let go as it
+   fades (lineVertex in resonance.wgsl, same 55 ms a letter). An animation, not a transition: WebKit drops a
+   transition that starts as an entrance animation on the same element ends, and the words went out at once. */
+.stage-story:lang(ko) .stage-story-line.is-past { transition: none; animation: ko-leave 1.9s linear both; }
+.stage-story:lang(ko) .stage-story-line.is-past .stage-story-glyph {
+  animation: ko-dust .75s cubic-bezier(.4, 0, .6, 1) calc(var(--i) * 55ms) both;
+}
+@keyframes ko-lamp {
+  0% { opacity: 0; }
+  7% { opacity: 0.85; }
+  13% { opacity: 0.18; }
+  20% { opacity: 0.9; }
+  27% { opacity: 0.3; }
+  36% { opacity: 1; }
+  43% { opacity: 0.45; }
+  55% { opacity: 1; }
+  61% { opacity: 0.7; }
+  72% { opacity: 1; }
+  100% { opacity: 1; }
+}
+@keyframes ko-leave {
+  0% { opacity: 1; transform: scale(1); filter: blur(0); animation-timing-function: cubic-bezier(.3, .3, .4, 1); }
+  99% { opacity: 1; transform: scale(1.8); filter: blur(2px); }
+  100% { opacity: 0; transform: scale(1.8); filter: blur(2px); }
+}
+@keyframes ko-dust { from { opacity: 1; } to { opacity: 0; } }
 
 /* About us: the stone figure's own button, over the picture drawn in renderer/statue.js, and its introduction. */
 .stage-about {

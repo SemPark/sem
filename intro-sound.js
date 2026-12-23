@@ -1,10 +1,44 @@
 (() => {
-  const effectsGain = 0.55;
-  const ringApproachSeconds = 0.68;
+  // Slow swells made from CC0 recordings (assets/intro-ambient-sfx-LICENSE.md) and tuned to the music by
+  // scripts/make-intro-ambience.py, which also prints these places: start and length in the file, in seconds.
+  const effectsGain = 1;
+  const ringApproachSeconds = 2.1; // A ring's swell is fullest this long after it starts, as the ring passes.
+  const ranges = {
+    open: [0.15, 6.5],
+    ring0: [6.80, 6.0],
+    ring1: [12.95, 6.0],
+    ring2: [19.10, 6.0],
+    ring3: [25.25, 6.0],
+    drop0: [31.40, 2.8],
+    drop1: [34.35, 2.8],
+    drop2: [37.30, 2.8],
+    drop3: [40.25, 2.8],
+    drop4: [43.20, 2.8],
+    fall: [46.15, 5.0],
+    touch: [51.30, 6.5],
+    bed: [57.95, 16.0],
+    net: [74.10, 6.0],
+    film: [80.25, 18.5],
+  };
+  // Each bounce of the balls takes the next note, so together they make a small tune.
+  const dropNotes = [0, 2, 1, 3, 2, 4, 3, 1, 2, 0, 3, 4, 2];
+  let drops = 0;
+  let bed; // The faint breath under the whole intro, going round until the music takes over.
+  // Fetched and decoded ahead of Enter, so the first swell starts with it.
+  let ambience;
+  const Offline = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+  if (Offline && globalThis.fetch && globalThis.location?.protocol !== 'file:') {
+    fetch('assets/intro-ambient-sfx.mp3', { priority: 'low' })
+      .then((response) => (response.ok ? response.arrayBuffer() : Promise.reject(new Error('missing'))))
+      .then((data) => new Promise((resolve, reject) => new Offline(2, 1, 44100).decodeAudioData(data, resolve, reject)))
+      .then((buffer) => { ambience = buffer; })
+      .catch(() => {}); // The music plays on without them.
+  }
   let context;
   let output;
-  let generatedSamples;
   let enabled = false;
+  let ended = false;
+  const listeners = {};
   const voices = new Set();
 
   function arm() {
@@ -13,19 +47,9 @@
     try {
       context ??= new Audio();
       if (!output) {
-        const effectsTone = context.createBiquadFilter();
-        effectsTone.type = 'highshelf';
-        effectsTone.frequency.value = 1250;
-        effectsTone.gain.value = -10;
-        effectsTone.connect(context.destination);
         output = context.createGain();
         output.gain.value = effectsGain;
-        output.connect(effectsTone);
-        generatedSamples = new Map([
-          ['pixelSpark', createArcadeBounce(0.090, [784, 587, 392], [0.016, 0.040], 0.25, 0.146)],
-          ['pixelFar', createArcadeBounce(0.074, [659, 494, 330], [0.014, 0.033], 0.50, 0.136)],
-          ['ringPass', createFlybySample()],
-        ]);
+        output.connect(context.destination);
       }
       enabled = true;
       output.gain.setTargetAtTime(effectsGain, context.currentTime, 0.015);
@@ -58,87 +82,12 @@
     output.gain.setTargetAtTime(0, now, 0.012);
     for (const source of voices) source.stop(now + 0.05);
     voices.clear();
+    bed = undefined;
   }
 
-  function createArcadeBounce(duration, notes, changes, duty, peakLevel) {
-    const rate = context.sampleRate;
-    const buffer = context.createBuffer(1, Math.ceil(duration * rate), rate);
-    const samples = buffer.getChannelData(0);
-    // A pulse wave with only its first few harmonics keeps the arcade tone soft.
-    const harmonics = notes.map(frequency => Array.from({length: 6}, (_, index) => {
-      const partial = index + 1;
-      const rolloff = 1 / (1 + (frequency * partial / 1900) ** 4);
-      return Math.sin(Math.PI * partial * duty) / partial * rolloff;
-    }));
-    let phase = 0;
-    let note = 0;
-    let peak = 0;
-
-    for (let frame = 0; frame < samples.length; frame++) {
-      const time = frame / rate;
-      if (note < changes.length && time >= changes[note]) note++;
-      phase += 2 * Math.PI * notes[note] / rate;
-      let pulse = 0;
-      for (let index = 0; index < harmonics[note].length; index++) {
-        pulse += harmonics[note][index] * Math.sin(phase * (index + 1));
-      }
-      const attack = Math.min(1, time / 0.0015);
-      const decay = Math.exp(-Math.max(0, time - 0.012) / (duration * 0.39));
-      const release = Math.min(1, (duration - time) / 0.008);
-      samples[frame] = attack * decay * release * pulse;
-      peak = Math.max(peak, Math.abs(samples[frame]));
-    }
-
-    const gain = peakLevel / peak;
-    for (let frame = 0; frame < samples.length; frame++) samples[frame] *= gain;
-    return buffer;
-  }
-
-  function createFlybySample() {
-    const rate = context.sampleRate;
-    const departureSeconds = 1.60;
-    const duration = ringApproachSeconds + departureSeconds;
-    const buffer = context.createBuffer(1, Math.ceil(duration * rate), rate);
-    const samples = buffer.getChannelData(0);
-    const radiansPerSample = 2 * Math.PI / rate;
-    const airUpper = 1 - Math.exp(-270 * radiansPerSample);
-    const airLower = 1 - Math.exp(-90 * radiansPerSample);
-    let seed = 913;
-    let upperAir = 0;
-    let lowerAir = 0;
-    let phase = 0;
-    let peak = 0;
-
-    for (let frame = 0; frame < samples.length; frame++) {
-      const time = frame / rate;
-      const fromCrossing = time - ringApproachSeconds;
-      const frequency = 65 + 45 / (1 + Math.exp(fromCrossing / 0.145));
-      phase += frequency * radiansPerSample;
-      const engine = Math.sin(phase) + 0.36 * Math.sin(2 * phase) + 0.12 * Math.sin(3 * phase);
-
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      const white = seed / 2 ** 31 - 1;
-      upperAir += (white - upperAir) * airUpper;
-      lowerAir += (white - lowerAir) * airLower;
-
-      const travel = fromCrossing < 0
-        ? time / ringApproachSeconds : (duration - time) / departureSeconds;
-      const envelope = 0.5 * (1 - Math.cos(Math.PI * travel));
-      samples[frame] = (engine + 1.3 * (upperAir - lowerAir)) * envelope;
-      peak = Math.max(peak, Math.abs(samples[frame]));
-    }
-
-    const gain = 0.080 / peak;
-    for (let frame = 0; frame < samples.length; frame++) samples[frame] *= gain;
-    return buffer;
-  }
-
-  const variantRates = [0.96, 1.014, 0.99, 1.045, 0.973];
-
-  function playSample(buffer, at, variant, pan, level) {
+  function playRange([start, length], at, pan, level) {
     const source = context.createBufferSource();
-    source.buffer = buffer;
-    if (variant !== undefined) source.playbackRate.value = variantRates[variant % variantRates.length];
+    source.buffer = ambience;
     const position = pan === undefined ? null : context.createStereoPanner?.();
     const levelNode = level === 1 ? null : context.createGain();
     const target = levelNode ?? output;
@@ -158,19 +107,60 @@
       levelNode?.disconnect();
       voices.delete(source);
     };
-    source.start(at, 0, buffer.duration);
+    source.start(at, start, length);
     voices.add(source);
   }
 
-  function play(name, variant, pan, level = 1) {
-    if (!enabled || context?.state !== 'running' || document.hidden) return;
-    const sample = generatedSamples.get(name);
-    if (!sample) return;
-    try {
-      const sampleLevel = name === 'ringPass' && variant === 2 ? level * 0.78 : level;
-      playSample(sample, context.currentTime, variant, pan, sampleLevel);
-    } catch { stop(); }
+  function startBed() {
+    const [start, length] = ranges.bed;
+    const source = context.createBufferSource();
+    const gain = context.createGain();
+    source.buffer = ambience;
+    source.loop = true;
+    source.loopStart = start;
+    source.loopEnd = start + length;
+    gain.gain.setValueAtTime(0, context.currentTime);
+    gain.gain.linearRampToValueAtTime(1, context.currentTime + 2.5);
+    source.connect(gain).connect(output);
+    source.onended = () => { source.disconnect(); gain.disconnect(); voices.delete(source); };
+    source.start(context.currentTime, start);
+    voices.add(source);
+    bed = { source, gain };
   }
 
-  globalThis.portfolioIntroSound = { arm, play, stop, connectMusic, ringApproachSeconds };
+  // The home scene has arrived: the breath gives way to the music.
+  function endIntro(seconds) {
+    ended = true;
+    if (!bed) return;
+    const now = context.currentTime;
+    bed.gain.gain.cancelScheduledValues(now);
+    bed.gain.gain.setTargetAtTime(0, now, seconds / 3);
+    bed.source.stop(now + seconds * 1.6);
+    bed = undefined;
+  }
+
+  function play(name, variant, pan, level = 1) {
+    listeners[name]?.();
+    if (!enabled || !ambience || context?.state !== 'running' || document.hidden) return;
+    let range = ranges[name];
+    if (name === 'open') drops = 0;
+    if (!bed && !ended) startBed();
+    if (name === 'film') endIntro(0.4); // The film's own sound holds the breath from here, stops it at the name and rings on.
+    if (name === 'webNode' && variant === 0) {
+      range = ranges.net; // The whole net at once, already spread from side to side.
+      pan = undefined;
+      level = 1;
+    }
+    if (name === 'ringPass') range = ranges[`ring${variant}`];
+    if (name === 'pixelSpark' || name === 'pixelFar') {
+      range = ranges[`drop${dropNotes[drops++ % dropNotes.length]}`];
+      pan *= 0.8;
+      if (name === 'pixelFar') level *= 0.75;
+    }
+    if (!range) return;
+    try { playRange(range, context.currentTime, pan, level); } catch { stop(); }
+  }
+
+  globalThis.portfolioIntroSound = { arm, play, stop, endIntro, connectMusic, ringApproachSeconds,
+    on: (name, action) => { listeners[name] = action; } };
 })();

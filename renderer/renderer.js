@@ -418,6 +418,7 @@
     });
     const focusOffset = categoryCount * 4;
     const labelOffset = focusOffset + Math.ceil(categoryCount / 4) * 4;
+    const compactLabelHalfWidths = new Float32Array(categoryCount);
     const rimOffset = labelOffset + categoryCount * 4;
     const metadataOffset = rimOffset + categoryCount * 4;
     const rotationOffset = metadataOffset + 8;
@@ -468,7 +469,7 @@
     let deckPointer;
     let particleDelta = 0;
     let statue; // The stone figure at the right edge (statue.js).
-    const statueSpot = { z: -2.3, y: 0, depth: 1, scale: 1, discX: 0, discY: 0 }; // Where it stands on the floor.
+    const statueSpot = { z: -2.3, y: undefined, depth: 1, scale: 1, discX: 0, discY: 0 }; // Where it stands on the floor.
     let lastHoveredCard;
     let flowRelease;
     let releaseEase = 1;
@@ -613,8 +614,24 @@
     // Each story line is carried in by grains: five line frames, then up to 1200 points per line.
     const storyLineCount = 5;
     const lineSlots = 1200;
-    const lineCopies = 2;
-    const linePoints = new Float32Array((storyLineCount + storyLineCount * lineSlots) * 4);
+    const lineCopies = 5; // Two carry a line in and rest on it; the others join as it turns to dust.
+    // Each line's letters enter their own way (styles.css, data-voice). An English line's grains land in step:
+    // after a lag from its first frame, sweeping left to right over the time its letters take to enter.
+    const lineLag = [0.3, 0.45, 0.35, 0.2, 0.55];
+    const lineSweep = [0.25, 0.75, 0.85, 1.15, 0];
+    const gameLine = 2;
+    // A Korean line's grains, and the game's, belong to one letter each and move with it. When a letter sets
+    // out, in seconds, by its place, its distance from the line's middle and the line's pace, as in styles.css.
+    const letterWaits = [
+      (i, middle) => Math.abs(i - middle) * 0.09,
+      (i, middle, pace) => i * 0.034 * pace,
+      (i, middle, pace) => i * 0.05 * pace,
+      (i, middle, pace) => i * 0.06 * pace + 0.15,
+      () => 0,
+    ];
+    // Two records per line, its live frame and how its letters enter, then the grains' targets.
+    const lineHeader = 2 * storyLineCount;
+    const linePoints = new Float32Array((lineHeader + storyLineCount * lineSlots) * 4);
     const lineWidths = new Float32Array(storyLineCount);
     const lineHeights = new Float32Array(storyLineCount);
     const lineInkHeights = new Float32Array(storyLineCount); // Height of each line's letters themselves, in CSS pixels.
@@ -633,6 +650,10 @@
       linePoints.fill(0);
       const range = document.createRange();
       lines.forEach((line, k) => {
+        const carried = story.lang === 'ko' || k === gameLine;
+        const pace = Number(line.style.getPropertyValue('--pace')) || 1;
+        const middle = (line.textContent.replaceAll(' ', '').length - 1) / 2;
+        const letters = [];
         const twin = line.cloneNode(true);
         twin.classList.add('is-active', 'is-measuring');
         twin.classList.remove('is-past');
@@ -643,6 +664,7 @@
         lineHeights[k] = box.height;
         lineReaches[k] = 0;
         const style = getComputedStyle(twin);
+        const em = parseFloat(style.fontSize); // Read now: the style empties once the twin is gone.
         const scale = 2;
         const pad = 4;
         const ink = document.createElement('canvas');
@@ -667,6 +689,7 @@
             // A letter's box is taller than the letter, so only most of its height counts.
             const down = Math.abs((rect.top + rect.bottom) / 2 - box.top - box.height / 2) + rect.height * 0.3;
             lineReaches[k] = Math.max(lineReaches[k], Math.hypot(across, down));
+            letters.push(rect);
             pen.fillText(glyph, rect.left - box.left + pad, (rect.top + rect.bottom) / 2 - box.top + pad);
           }
         }
@@ -690,6 +713,7 @@
           const shiftY = (ink.height - inkTop - inkBottom) / 2 / scale;
           line.style.translate = `${shiftX.toFixed(2)}px ${shiftY.toFixed(2)}px`;
         }
+        linePoints.set([carried ? k + 1 : 0, 2 * em / view.height, 0, 0], (storyLineCount + k) * 4);
         const count = Math.min(lineSlots, filled.length);
         const cx = box.left + box.width / 2;
         const cy = box.top + box.height / 2;
@@ -697,9 +721,16 @@
           const pixel = filled[Math.floor(slot * filled.length / count)];
           const x = box.left - pad + ((pixel % ink.width) + 0.5) / scale;
           const y = box.top - pad + (Math.floor(pixel / ink.width) + 0.5) / scale;
-          // The last value marks a slot in use and carries how far along the line it sits.
+          // The last value marks a slot in use and carries when its grain lands, or when its letter sets out.
           const along = Math.min(1, Math.max(0, (x - box.left) / box.width));
-          linePoints.set([(x - cx) / view.width * 2, -(y - cy) / view.height * 2, k, 1 + along], (storyLineCount + k * lineSlots + slot) * 4);
+          const letter = letters.reduce((best, rect, index) => {
+            // A stroke may reach past its letter's box, so take the nearest letter on its own row.
+            const away = (r) => Math.max(r.left - x, x - r.right, 0) + 4 * Math.max(r.top - y, y - r.bottom, 0);
+            return away(rect) < away(letters[best]) ? index : best;
+          }, 0);
+          const landing = carried ? letterWaits[k](letter, middle, pace) : lineLag[k] + along * lineSweep[k];
+          // The line's number and the letter's share the third value.
+          linePoints.set([(x - cx) / view.width * 2, -(y - cy) / view.height * 2, k + 8 * letter, 1 + landing], (lineHeader + k * lineSlots + slot) * 4);
         }
       });
       return true;
@@ -1510,14 +1541,6 @@
       }
       lastHoveredCard = hoveredCard;
 
-      if (stage.hasAttribute('data-music-preview')) {
-        const focus = visibleTiles.get(current)?.bounds;
-        if (focus) {
-          stage.style.setProperty('--music-card-bottom', focus.bottom.toFixed(2) + 'px');
-          stage.style.setProperty('--music-card-top', focus.top.toFixed(2) + 'px');
-          stage.style.setProperty('--music-card-left', focus.left.toFixed(2) + 'px');
-        }
-      }
       deckItems.forEach((item, index) => {
         const tile = visibleTiles.get(index);
         if (item.classList.contains('music-deck-tile')) {
@@ -1573,9 +1596,12 @@
       }
 
       placeDeckProjects(project);
+      statueSpot.compact = compactHome.matches;
+      statueSpot.z = statueSpot.compact ? -3.4 : -2.3;
       const [, floorY, floorDepth] = project(0, 0, statueSpot.z);
       const [discX, discY] = project(0, 0, 0);
-      Object.assign(statueSpot, { y: floorY, depth: floorDepth, scale: focal / floorDepth, discX, discY });
+      Object.assign(statueSpot, { y: floorY, depth: floorDepth, scale: focal / floorDepth, discX, discY,
+        waveReach: frame[7] + 2.6 });
       const discBase = 0.57;
       centerDepth = project(0, discBase, 0)[2];
 
@@ -1625,6 +1651,9 @@
       for (const range of silhouetteRanges) range[1] = 0;
       const leadFocus = Math.max(...expansion);
       const showDesktopHomeLabels = desktop.matches && selection === -1 && leadFocus < 0.01;
+      const showCompactHomeLabels = compactHome.matches && selection === -1 && leadFocus < 0.01;
+      const compactStatue = showCompactHomeLabels && statue
+        ? globalThis.resonanceStatue.placeFigure(viewWidth, viewHeight, floorY, statueSpot) : undefined;
       const showOrbitNames = showDesktopHomeLabels && showLabels && !compactHome.matches && hasOrbitNames;
       if (showOrbitNames && !titleWidthRatios) prepareOrbitTitleWidths();
       const smallFontSize = Math.max(11, Math.min(13, viewWidth * 0.01));
@@ -1730,11 +1759,21 @@
           wordmarkLayout[index * 3 + 1] = titleY - labelY;
           wordmarkLayout[index * 3 + 2] = size;
         }
+        const labelHalfWidth = compactLabelHalfWidths[index];
+        const captionY = showCompactHomeLabels ? Math.max(10, crownY - 13) : labelY;
+        const faceOverlap = compactStatue
+          ? 1 - ease(0.22, 0.43, Math.abs(captionY - compactStatue.y) / compactStatue.size) : 0;
+        const rightEdge = viewWidth - 6;
+        const captionLimit = compactStatue
+          ? rightEdge + (compactStatue.x - compactStatue.size * 0.30 - 4 - rightEdge) * faceOverlap : rightEdge;
+        const captionX = showCompactHomeLabels
+          ? Math.max(labelHalfWidth + 6, Math.min(captionLimit - labelHalfWidth, labelCenter))
+          : labelCenter;
         orbit.set([
-          labelCenter * 2 / viewWidth - 1,
-          1 - labelY * 2 / viewHeight,
+          captionX * 2 / viewWidth - 1,
+          1 - captionY * 2 / viewHeight,
           crownDepth + (deckLabelDepth - crownDepth) * labelBlend,
-          showLabels && !link.inert ? resolve * (showDesktopHomeLabels && !showOrbitNames ? 1 : labelBlend) : 0,
+          showLabels && !link.inert ? resolve * (showCompactHomeLabels || (showDesktopHomeLabels && !showOrbitNames) ? 1 : labelBlend) : 0,
         ], labelOffset + index * 4);
         link.style.setProperty('--orbit-x', left.toFixed(2) + 'px');
         link.style.setProperty('--orbit-y', top.toFixed(2) + 'px');
@@ -1743,6 +1782,21 @@
         link.style.zIndex = String(Math.round((16 - crownDepth) * 100));
       });
       iconOrder.sort((a, b) => figureDepth[a] - figureDepth[b]);
+      if (showCompactHomeLabels && showLabels) {
+        for (let position = 1; position < iconOrder.length; position++) {
+          const index = iconOrder[position];
+          const offset = labelOffset + index * 4;
+          for (let nearer = 0; nearer < position; nearer++) {
+            const front = iconOrder[nearer];
+            const frontOffset = labelOffset + front * 4;
+            const gap = compactLabelHalfWidths[index] + compactLabelHalfWidths[front] + 4;
+            const distance = Math.abs(orbit[offset] - orbit[frontOffset]) * viewWidth / 2;
+            const overlap = 1 - ease(gap, gap + 8, distance);
+            const lift = Math.max(0, orbit[frontOffset + 1] + 32 / viewHeight - orbit[offset + 1]);
+            orbit[offset + 1] = Math.min(1 - 20 / viewHeight, orbit[offset + 1] + lift * overlap);
+          }
+        }
+      }
       if (showOrbitNames) {
         const front = iconOrder[0];
         const step = Math.min(1, particleDelta / 0.34);
@@ -2028,7 +2082,11 @@
       labelContext.fillStyle = '#fff';
       labelContext.textAlign = 'center';
       labelContext.textBaseline = 'middle';
-      links.forEach((link, index) => labelContext.fillText(link.textContent.trim(), 128, index * 64 + 32));
+      links.forEach((link, index) => {
+        const title = link.textContent.trim();
+        labelContext.fillText(title, 128, index * 64 + 32);
+        compactLabelHalfWidths[index] = labelContext.measureText(title).width * 0.2;
+      });
       const labelTexture = device.createTexture({
         size: [atlas.width, atlas.height],
         format: 'rgba8unorm',
@@ -2340,7 +2398,7 @@
         if (wordActive && sampleWord()) device.queue.writeBuffer(groups.wordBuffer, 0, wordPoints);
         if (!wordActive) wordKey = '';
         // Each line's grains come in with its ring; the last ones leave just after the artwork.
-        lineActive = approaching && !reduced && openingSeconds > -0.2 && openingSeconds < ringCount * ringPassSeconds + 0.6;
+        lineActive = approaching && !reduced && openingSeconds > -0.2 && openingSeconds < ringCount * ringPassSeconds + 1.5;
         if (lineActive) {
           const sampled = sampleLines();
           frameLines();
@@ -2366,7 +2424,8 @@
           sandPass.dispatchWorkgroups(Math.ceil(sandGrains / 64));
           sandPass.end();
         }
-        statue?.prepare(encoder, {
+        const previousStatueFloor = statueSpot.y;
+        if (previousStatueFloor !== undefined) statue?.prepare(encoder, {
           width, height, ratio: w / width, delta, spot: statueSpot, time, disc: cameraFrame[7], lampHeight: 4.2,
           home: 1 - ease(0, 0.22, Math.max(...expansion)),
           visible: showCategories && time >= captionTime && !waitingForEntry && !approaching,
@@ -2385,6 +2444,9 @@
         pass.end();
         pass = null;
         device.queue.submit([encoder.finish()]);
+        // The scene projects the floor inside render_frame. A still frame needs one follow-up
+        // after the floor first appears or moves, since the statue prepares before it renders.
+        if (reduced && statue && previousStatueFloor !== statueSpot.y) schedule();
         if (stage.dataset.renderer !== 'webgpu') stage.dataset.renderer = 'webgpu';
         const sound = globalThis.portfolioIntroSound;
         if (sound && !reduced && !location.hash && stage.dataset.entry === 'entered') {
