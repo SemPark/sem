@@ -128,7 +128,7 @@ test('the entrance exposes five project links without thumbnail images', () => {
     assert.match(entrance, new RegExp(`href="#${id}"[^>]*>[\\s\\S]*?${label}`));
   }
   assert.doesNotMatch(entrance, /\bListen\b/);
-  assert.match(page, /href="https:\/\/canva.link\/79j4nd5lktyfa1g"/);
+  assert.match(page, /href="assets\/sem-music-portfolio\.pdf" data-portfolio-pdf target="_blank"/);
   assert.doesNotMatch(entrance, /AI Artist|소리를 빛과 공간으로/);
 });
 
@@ -160,7 +160,8 @@ test('the overhead camera moves through an isometric angle to the original low v
 
 test('the menu sets the disc lower, a third of the way up on a phone', () => {
   const renderer = readFileSync('renderer/renderer.js', 'utf8');
-  assert.match(renderer, /const menuDrop = compactDeck\.matches \? 0\.35 : 0\.12;/);
+  assert.match(renderer, /const narrowMenu = matchMedia\('\(max-width: 640px\)'\);/);
+  assert.match(renderer, /const menuDrop = narrowMenu\.matches \? 0\.35 : 0\.12;/);
   assert.match(renderer, /projection\[2\] -= menuDrop \* \(1 - descentBlend\) \* \(1 - deckPose\[0\]\);/);
 });
 
@@ -170,7 +171,7 @@ test('desktop home wordmarks follow the orbit and retain accessible category lin
   assert.match(renderer, /const showOrbitNames = showDesktopHomeLabels && showLabels && !compactHome\.matches/);
   assert.match(renderer, /const front = iconOrder\[0\];/);
   assert.match(renderer, /const showCompactHomeLabels = compactHome\.matches && selection === -1 && leadFocus < 0\.01;/);
-  assert.match(renderer, /showLabels && !link\.inert \? resolve \* \(showCompactHomeLabels \|\| \(showDesktopHomeLabels && !showOrbitNames\) \? 1 : labelBlend\) : 0,/);
+  assert.match(renderer, /showLabels && !link\.inert && !deckWordmark\s+\? resolve \* \(showCompactHomeLabels \|\| \(showDesktopHomeLabels && !showOrbitNames\) \? 1 : labelBlend\) : 0,/);
   const html = readFileSync('index.html', 'utf8');
   assert.match(html, /<a href="#music" data-stage-category="1"><span><span class="stage-orbit-name">Music<\/span><\/span><\/a>/);
 });
@@ -217,7 +218,20 @@ test('the phone globe icon lifts its bright land', () => {
   const renderer = readFileSync('renderer/renderer.js', 'utf8');
   assert.match(renderer, /const land = globe \? Math\.min\(1, Math\.max\(0, \(tone - 0\.45\) \/ 0\.4\)\) : 0;/);
   assert.match(renderer, /\* gain \* \(1 \+ 0\.8 \* land \* land \* \(3 - 2 \* land\)\);/);
-  assert.match(renderer, /splat\(pixel - across, level \* 0\.7 \* land\);/);
+  assert.match(renderer, /splat\(column, line - 1, level \* 0\.7 \* land\);/);
+});
+
+test('moving front icon grains cannot wrap around the edges of the transparent canvas', () => {
+  const renderer = readFileSync('renderer/renderer.js', 'utf8');
+  const dot = renderer.match(/    function dot\(x, y, opacity, tone\) \{[\s\S]*?\n    \}/)?.[0];
+  assert.ok(dot);
+  const target = { width: 4, height: 3, glow: new Float32Array(12), pale: new Float32Array(12) };
+  const paintPoint = runInNewContext(dot + '\n dot;', { target });
+  for (const [x, y] of [[4, 0], [-1, 1], [4, 1], [0, -1], [0, 3]]) paintPoint(x, y, 255, 0.5);
+  assert.ok(target.glow.every(value => value === 0));
+  paintPoint(0, 1, 255, 0.5);
+  paintPoint(3, 1, 255, 0.5);
+  assert.deepEqual([...target.glow], [0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0]);
 });
 
 test('the home menu opens with Websites in front', () => {

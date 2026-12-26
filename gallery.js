@@ -13,12 +13,35 @@ const categoryBack = stage.querySelector('.stage-project-close');
 const projectList = projectLinks.querySelector('.stage-project-artworks');
 const projectEmpty = projectLinks.querySelector('.stage-project-empty');
 const projectIndex = projectLinks.querySelector('.stage-deck-index');
+const projectSidebar = projectIndex.parentElement;
 const deckHeading = projectLinks.querySelector('.stage-deck-heading');
 const deckCount = projectLinks.querySelector('.stage-deck-count');
 const deckCategory = projectLinks.querySelector('.stage-deck-category');
 const musicControls = projectLinks.querySelector('.music-deck-controls');
 const musicFull = musicControls.querySelector('.music-deck-full');
+const compactDeck = matchMedia('(max-width: 640px), (orientation: portrait)');
 let musicDeckPosition = 0;
+let portfolioPdfRequest;
+
+function preparePortfolioPdf() {
+  if (portfolioPdfRequest || location.protocol === 'file:') return;
+  // Loading the PDF as a page resource avoids a second network request made
+  // by the native download handler, which can fail on the local HTTPS server.
+  portfolioPdfRequest = fetch(musicFull.href).then(async response => {
+    if (!response.ok) throw new Error('Portfolio PDF is unavailable');
+    const blob = await response.blob();
+    if (await blob.slice(0, 5).text() !== '%PDF-') throw new Error('Invalid portfolio PDF');
+    const url = URL.createObjectURL(blob);
+    document.querySelectorAll('a[data-portfolio-pdf]').forEach(link => {
+      link.href = url;
+      link.download = 'sem-music-portfolio.pdf';
+      link.removeAttribute('target');
+    });
+  }).catch(() => {
+    // Keep the original link available if the attachment could not be prepared.
+    portfolioPdfRequest = undefined;
+  });
+}
 
 const detail = document.querySelector('.project-detail');
 const detailTitle = detail.querySelector('h2');
@@ -333,7 +356,7 @@ reduceMotion.addEventListener('change', () => {
   if (reduceMotion.matches) {
     stopDetailPlayback();
     resetCoverTransition();
-    if (folding && detail.open) detail.close();
+    if (folding && detail.open) finishDetailClose();
     else {
       detail.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
       if (detail.open) detail.setAttribute('data-stage-covered', '');
@@ -392,10 +415,11 @@ async function foldDetail() {
   if (musicFrame) musicFrame.removeAttribute('src');
   stopDetailPlayback();
   if (reduceMotion.matches) {
-    detail.close();
+    finishDetailClose();
     return;
   }
-  folding = true;
+  const fold = {};
+  folding = fold;
   detail.removeAttribute('data-stage-covered');
   detailReveals?.disconnect();
   detail.setAttribute('data-folding', '');
@@ -403,14 +427,15 @@ async function foldDetail() {
   const scroll = detail.scrollTop;
   if (scroll > 1) {
     const start = performance.now();
-    while (detail.open && detail.scrollTop > 0) {
+    while (folding === fold && detail.scrollTop > 0) {
       const now = await new Promise(requestAnimationFrame);
+      if (folding !== fold) return;
       const progress = Math.min(1, Math.max(0, (now - start) / 245));
       detail.scrollTop = scroll * (1 - progress) ** 3;
       if (progress >= 1) break;
     }
   }
-  if (!detail.open) return;
+  if (folding !== fold) return;
   const current = coverSurface.getBoundingClientRect();
   const currentClip = getComputedStyle(coverSurface).clipPath;
   const currentOpacity = Number(getComputedStyle(coverSurface).opacity);
@@ -454,35 +479,36 @@ async function foldDetail() {
     }
   }
   const closing = detail.animate([{ backgroundColor }, { backgroundColor: clearBackground }], options);
-  closing.onfinish = () => detail.close();
-}
-
-function musicChapterArt(index) {
-  return 'assets/music-chapter-' + formatProjectNumber(index + 1) + '.svg';
+  closing.onfinish = () => {
+    if (folding === fold) finishDetailClose();
+  };
 }
 
 function openProjectDetail(index, chapterIndex = 0, returnFocus) {
   const work = previewWorks[index];
   if (!work || folding) return;
   const study = work.querySelector('.project-case-study');
-  const musicChapter = chapterIndex > 0 && study?.content.querySelectorAll('.music-case-section')[chapterIndex - 1];
+  const musicChapter = chapterIndex > 0
+    ? study?.content.querySelectorAll('.music-case-section[data-cover]')[chapterIndex - 1]
+    : undefined;
+  const isMusic = work.closest('#panel-music') !== null;
   const fromNext = detail.open;
   closeProjectVideo();
   const source = fromNext ? nextCover.getBoundingClientRect() : cardBounds(chapterIndex || index);
   const nextListCover = work.querySelector('.app-list-cover')?.getAttribute('src');
-  const showGold = !musicChapter && (!fromNext || Boolean(nextListCover && nextCover.getAttribute('src') === nextListCover));
+  const showGold = !isMusic && (!fromNext || Boolean(nextListCover && nextCover.getAttribute('src') === nextListCover));
   const sourceTitle = textBounds(fromNext ? detailNext.querySelector('.project-next-title') : deckHeading);
   detailReveals?.disconnect();
   stopDetailPlayback();
   detail.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
   resetCoverTransition();
-  if (!musicChapter && !reduceMotion.matches) paintGoldCover(work);
+  if (!isMusic && !reduceMotion.matches) paintGoldCover(work);
   detailIndex = index;
   detailMusicChapter = musicChapter ? chapterIndex : 0;
   detailReturnFocus = returnFocus;
   detail.toggleAttribute('data-music-chapter-detail', Boolean(musicChapter));
   const heading = musicChapter ? musicChapter.querySelector('h3') : work.querySelector('h2');
-  const name = heading.textContent;
+  const name = musicChapter?.dataset.title ?? heading.textContent;
   detailTitle.textContent = name;
   detailTitle.lang = heading.lang || (musicChapter ? study.lang : '');
   const published = work.querySelector('.video-work-meta time');
@@ -504,7 +530,7 @@ function openProjectDetail(index, chapterIndex = 0, returnFocus) {
   detail.toggleAttribute('data-case-standard', caseLayout === 'standard' || caseLayout === 'editorial');
   detail.toggleAttribute('data-case-editorial', caseLayout === 'editorial');
   detail.toggleAttribute('data-native-cover', study?.dataset.coverFit === 'original');
-  const cover = musicChapter ? musicChapterArt(chapterIndex) : study?.dataset.coverSrc ?? work.dataset.projectCover;
+  const cover = musicChapter ? musicChapter.dataset.cover : study?.dataset.coverSrc ?? work.dataset.projectCover;
   detailCover = feature ? detailCoverVideo : detailCoverImage;
   detailCoverImage.hidden = Boolean(feature) || !cover;
   detailCoverVideo.hidden = !feature;
@@ -533,7 +559,7 @@ function openProjectDetail(index, chapterIndex = 0, returnFocus) {
   const panel = work.closest('[role="tabpanel"]');
   detail.querySelector('.project-detail-category').textContent =
     document.getElementById(panel.getAttribute('aria-labelledby')).textContent;
-  detail.querySelector('.project-detail-count').textContent = musicChapter
+  detail.querySelector('.project-detail-count').textContent = projectLinks.hasAttribute('data-music-deck')
     ? formatProjectNumber(chapterIndex + 1) + ' / ' + formatProjectNumber(projectList.children.length)
     : formatProjectNumber(index + 1) + ' / ' + formatProjectNumber(previewWorks.length);
   detailDescription.textContent = musicChapter ? ''
@@ -542,15 +568,16 @@ function openProjectDetail(index, chapterIndex = 0, returnFocus) {
   else detailDescription.removeAttribute('lang');
   episodePosters?.disconnect();
   let caseContent = study?.content.cloneNode(true);
+  if (isMusic && !musicChapter) {
+    for (const chapter of caseContent.querySelectorAll('.music-case-section[data-cover]')) chapter.remove();
+  }
   if (musicChapter) {
     caseContent = document.createElement('div');
     caseContent.className = 'case-study music-case-study';
     caseContent.lang = 'ko';
     caseContent.append(musicChapter.cloneNode(true));
-  }
-  for (const video of caseContent?.querySelectorAll('video[data-playback-rate]') ?? []) {
-    video.defaultPlaybackRate = Number(video.dataset.playbackRate);
-    video.playbackRate = video.defaultPlaybackRate;
+    const listening = study.content.querySelector('.music-case-listen');
+    if (listening) caseContent.append(listening.cloneNode(true));
   }
   const episodeVideos = [...(caseContent?.querySelectorAll('.case-study-episodes video') ?? [])];
   detail.toggleAttribute('data-game-episodes', episodeVideos.length > 0);
@@ -637,19 +664,26 @@ detailCase.addEventListener('click', event => {
   button.textContent = '플레이어 닫기';
 });
 
-detailClose.addEventListener('click', foldDetail);
+function dismissDetail() {
+  if (showcase?.detail) dismissShowcase();
+  else foldDetail();
+}
+
+detailClose.addEventListener('click', dismissDetail);
 detail.addEventListener('cancel', event => {
   event.preventDefault();
-  foldDetail();
+  dismissDetail();
 });
 detailNext.addEventListener('click', () => {
-  if (folding) return;
+  if (folding || waitingForShowcaseBack) return;
   const next = (detailIndex + 1) % previewWorks.length;
+  if (showcase?.detail) writeShowcase({ ...showcase, card: next });
   stage.dispatchEvent(new CustomEvent('entrance:project-jump', { detail: next }));
   openProjectDetail(next);
   detailClose.focus({ preventScroll: true });
 });
-detail.addEventListener('close', () => {
+function finishDetailClose(restoreFocus = true) {
+  detail.close();
   closeProjectVideo();
   detailCase.querySelector('.music-listen-frame')?.remove();
   resetCoverTransition();
@@ -660,14 +694,32 @@ detail.addEventListener('close', () => {
   detail.removeAttribute('data-stage-covered');
   detail.removeAttribute('data-folding');
   detail.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
+  if (!restoreFocus) return;
   if (projectLinks.hasAttribute('data-music-deck')) {
     (detailReturnFocus?.isConnected ? detailReturnFocus : musicFull).focus({ preventScroll: true });
   }
   else if (previewIndex !== -1) projectList.children[detailIndex]?.firstElementChild?.focus({ preventScroll: true });
-});
+}
+
+function openShowcaseDetail(card) {
+  const music = projectLinks.hasAttribute('data-music-deck');
+  const index = music ? 0 : card;
+  if (!previewWorks[index] || !projectList.children[card]) return;
+  openProjectDetail(index, music ? card : 0,
+    music ? projectList.children[card].querySelector('button') : undefined);
+}
+
+function activateShowcaseCard(card) {
+  if (!showcase || showcase.detail || waitingForShowcaseBack || !projectList.children[card]) return;
+  savedDeckCard = undefined;
+  if (showcase.card !== card) writeShowcase({ ...showcase, card });
+  writeShowcase({ ...showcase, detail: true }, 'pushState');
+  openShowcaseDetail(card);
+}
+
 function openMusicTile(index) {
   if (index < 0 || detail.open || projectLinks.hidden) return;
-  openProjectDetail(0, index, projectList.children[index]?.querySelector('button'));
+  activateShowcaseCard(index);
 }
 stage.addEventListener('entrance:project-activate', ({ detail: { index } }) => {
   if (projectLinks.hasAttribute('data-music-deck')) {
@@ -675,7 +727,7 @@ stage.addEventListener('entrance:project-activate', ({ detail: { index } }) => {
     return;
   }
   if (!detail.open && !entrance.hidden && previewIndex !== -1 &&
-      stage.hasAttribute('data-deck-ready')) openProjectDetail(index);
+      stage.hasAttribute('data-deck-ready')) activateShowcaseCard(index);
 });
 projectList.addEventListener('click', (event) => {
   if (projectLinks.hasAttribute('data-music-deck')) {
@@ -694,7 +746,7 @@ projectList.addEventListener('click', (event) => {
     : previewWorks[index].querySelector('.project-case-study');
   if (!canOpen) return;
   event.preventDefault();
-  openProjectDetail(index);
+  activateShowcaseCard(index);
 });
 
 works.addEventListener('click', (event) => {
@@ -720,6 +772,7 @@ stage.addEventListener('entrance:project-focus', ({ detail: index }) => {
   const name = title?.textContent;
   if (!name) return;
   if (projectLinks.hasAttribute('data-music-deck')) {
+    placeMusicPortfolio();
     musicDeckPosition = index;
     if (stage.dataset.renderer === 'fallback') {
       [...projectList.children].forEach((item, position) => {
@@ -730,8 +783,7 @@ stage.addEventListener('entrance:project-focus', ({ detail: index }) => {
   setDeckLabel(deckHeading, name);
   deckHeading.lang = title.lang;
   deckCount.textContent = formatProjectNumber(index + 1) + ' / ' + formatProjectNumber(projectList.children.length);
-  if (matchMedia('(min-width: 641px)').matches
-      && !reduceMotion.matches) {
+  if (!compactDeck.matches && !reduceMotion.matches) {
     deckHeading.animate([{ opacity: 0.2, scale: '1 .94' }, { opacity: 1, scale: '1 1' }], { duration: 220, easing: 'ease-out' });
   }
   [...projectIndex.children].forEach((button, position) => {
@@ -739,38 +791,51 @@ stage.addEventListener('entrance:project-focus', ({ detail: index }) => {
     else button.removeAttribute('aria-current');
   });
 });
+function placeMusicPortfolio() {
+  const parent = !compactDeck.matches && stage.dataset.renderer === 'webgpu' && projectLinks.hasAttribute('data-music-deck')
+    ? projectSidebar : musicControls;
+  if (musicFull.parentElement === parent) return;
+  const restoreFocus = document.activeElement === musicFull;
+  parent.append(musicFull);
+  if (restoreFocus) musicFull.focus({ preventScroll: true });
+}
+compactDeck.addEventListener('change', placeMusicPortfolio);
+
 function goToDeckIndex(index) {
-  if (projectLinks.hasAttribute('data-music-deck') && stage.dataset.renderer === 'fallback') {
-    stage.dispatchEvent(new CustomEvent('entrance:project-focus', { detail: index }));
+  if (stage.dataset.renderer === 'fallback') {
+    if (rendererScriptsReady) stage.dispatchEvent(new CustomEvent('entrance:project-focus', { detail: index }));
   } else {
     stage.dispatchEvent(new CustomEvent('entrance:project-jump', { detail: index }));
   }
 }
 projectIndex.addEventListener('click', (event) => {
   const button = event.target.closest('button[data-project-index]');
-  if (button) goToDeckIndex(Number(button.dataset.projectIndex));
+  if (!button) return;
+  releaseSavedDeckCard();
+  goToDeckIndex(Number(button.dataset.projectIndex));
 });
 function stepMusicDeck(direction) {
   const count = projectList.children.length;
-  if (count) goToDeckIndex((musicDeckPosition + direction + count) % count);
+  if (!count) return;
+  releaseSavedDeckCard();
+  goToDeckIndex((musicDeckPosition + direction + count) % count);
 }
 musicControls.querySelector('.music-deck-prev').addEventListener('click', () => stepMusicDeck(-1));
 musicControls.querySelector('.music-deck-next').addEventListener('click', () => stepMusicDeck(1));
-musicFull.addEventListener('click', () => openProjectDetail(0));
 function createMusicDeck(work) {
   const template = work.querySelector('.project-case-study');
   if (!template) return;
-  for (const chapter of template.content.querySelectorAll('.music-case-section')) {
+  for (const chapter of template.content.querySelectorAll('.music-case-section[data-cover]')) {
     const item = document.createElement('li');
     item.dataset.projectArt = '-1';
     item.className = 'music-deck-tile';
-    const name = chapter.querySelector('h3').textContent;
+    const name = chapter.dataset.title ?? chapter.querySelector('h3').textContent;
     const thumb = document.createElement('button');
     thumb.type = 'button';
     thumb.className = 'stage-project-trigger music-deck-trigger';
     thumb.setAttribute('aria-label', 'View ' + name);
     const art = new Image();
-    art.src = musicChapterArt(projectList.children.length);
+    art.src = chapter.dataset.cover;
     art.alt = '';
     art.draggable = false;
     const hiddenTitle = document.createElement('span');
@@ -779,7 +844,7 @@ function createMusicDeck(work) {
     hiddenTitle.textContent = name;
     const badge = document.createElement('span');
     badge.className = 'music-thumb-action';
-    badge.textContent = 'View chapter ↗';
+    badge.textContent = 'View tracks ↗';
     badge.setAttribute('aria-hidden', 'true');
     thumb.append(art, hiddenTitle, badge);
     item.append(thumb);
@@ -793,7 +858,7 @@ function createMusicDeck(work) {
       chooser.dataset.projectIndex = index;
       projectIndex.append(chooser);
     }
-    setDeckLabel(chooser, index === 0 ? 'Overview' : item.querySelector('.stage-project-title').textContent);
+    setDeckLabel(chooser, item.querySelector('.stage-project-title').textContent);
   });
 }
 document.addEventListener('keydown', event => {
@@ -806,6 +871,13 @@ document.addEventListener('keydown', event => {
 });
 let lastEntranceLink;
 let previewIndex = -1;
+let showcase = null;
+let lastRouteHash;
+let waitingForShowcaseBack = false;
+let focusedDeckCard = -1;
+let savedDeckCard;
+let rendererScriptsReady = false;
+let deckFocusOrigin;
 
 function finishEntry(destination) {
   if (destination !== 'entered') cancelIntroEffects();
@@ -1016,10 +1088,13 @@ function showPreview(index, restoreFocus = false) {
   if (index !== -1) cancelIntroEffects();
   const previous = previewIndex;
   previewIndex = index;
+  focusedDeckCard = -1;
   const music = stageLinks[index]?.hash === '#music';
+  if (music) preparePortfolioPdf();
   projectLinks.toggleAttribute('data-music-deck', music);
   stage.toggleAttribute('data-music-preview', music);
   musicControls.hidden = !music;
+  placeMusicPortfolio();
   musicDeckPosition = 0;
   stage.toggleAttribute('data-preview', index !== -1);
   categoryBack.hidden = index === -1;
@@ -1079,21 +1154,20 @@ function showPreview(index, restoreFocus = false) {
     }
     if (music && previewWorks.length) {
       const coverTile = projectList.firstElementChild;
-      coverTile.classList.add('music-deck-cover');
+      coverTile.classList.add('music-deck-tile');
+      coverTile.dataset.projectArt = '-1';
       const trigger = coverTile.firstElementChild;
       trigger.classList.add('music-deck-trigger');
-      // The original tile is rendered by WebGPU. Give the fallback the same cover.
       const cover = new Image();
-      cover.className = 'music-deck-fallback-cover';
       cover.src = previewWorks[0].dataset.projectCover;
-      cover.alt = 'SEM Music Portfolio';
+      cover.alt = '';
+      cover.draggable = false;
       const badge = document.createElement('span');
       badge.className = 'music-thumb-action';
-      badge.textContent = 'View portfolio ↗';
+      badge.textContent = 'View tracks ↗';
       badge.setAttribute('aria-hidden', 'true');
       trigger.append(cover, badge);
       createMusicDeck(previewWorks[0]);
-      if (stage.dataset.renderer === 'fallback') goToDeckIndex(0);
     }
   }
   stage.dispatchEvent(new CustomEvent('entrance:selection', { detail: index }));
@@ -1101,6 +1175,7 @@ function showPreview(index, restoreFocus = false) {
 }
 
 function showCategory(index, focus = false) {
+  if (tabs[index]?.id === 'tab-music') preparePortfolioPdf();
   entrance.hidden = index !== -1;
   works.hidden = index === -1;
   footer.hidden = index === -1;
@@ -1109,8 +1184,6 @@ function showCategory(index, focus = false) {
     else cancelIntroEffects();
   }
   syncSoundButtons();
-  if (detail.open) detail.close();
-  if (index !== -1 && previewIndex !== -1) showPreview(-1);
   if (index === -1) {
     if (focus) lastEntranceLink?.focus();
     return;
@@ -1126,9 +1199,123 @@ function showCategory(index, focus = false) {
   if (focus) tabs[index].focus();
 }
 
+function writeShowcase(view, method = 'replaceState') {
+  history[method]({ ...history.state, semShowcase: view }, '');
+  showcase = view;
+}
+
+function readShowcase() {
+  const view = history.state?.semShowcase;
+  return Number.isInteger(view?.category) && stageLinks[view.category] &&
+    Number.isInteger(view.card) && view.card >= 0 && typeof view.detail === 'boolean' ? view : null;
+}
+
+function recordDeckFocus(index) {
+  if (showcase?.category === previewIndex && !showcase.detail && !waitingForShowcaseBack &&
+      index >= 0 && showcase.card !== index) writeShowcase({ ...showcase, card: index });
+}
+
+stage.addEventListener('entrance:project-focus', ({ detail: index }) => {
+  if (previewIndex === -1 || !projectList.children[index]) return;
+  focusedDeckCard = index;
+  if (savedDeckCard !== undefined && savedDeckCard !== index) return;
+  savedDeckCard = undefined;
+  recordDeckFocus(index);
+  if (deckFocusOrigin) queueMicrotask(moveFocusToDeck);
+});
+
+function deckIsReady() {
+  return rendererScriptsReady && (stage.dataset.renderer === 'fallback' ||
+    (stage.dataset.renderer === 'webgpu' && stage.hasAttribute('data-deck-ready')));
+}
+
+function moveFocusToDeck() {
+  if (!deckFocusOrigin) return;
+  if (document.activeElement !== deckFocusOrigin || stage.hasAttribute('data-pointer-focus')) {
+    deckFocusOrigin = undefined;
+    return;
+  }
+  if (!deckIsReady() || focusedDeckCard === -1) return;
+  deckFocusOrigin = undefined;
+  projectList.children[focusedDeckCard]?.firstElementChild?.focus({ preventScroll: true });
+}
+
+function updateShowcaseDeck() {
+  if (previewIndex === -1 || !deckIsReady()) return;
+  if (savedDeckCard !== undefined) {
+    const card = savedDeckCard;
+    if (focusedDeckCard === card) savedDeckCard = undefined;
+    goToDeckIndex(card);
+  } else if (stage.dataset.renderer === 'fallback' && focusedDeckCard === -1 && projectList.children.length) {
+    goToDeckIndex(0);
+  }
+  moveFocusToDeck();
+}
+
+function releaseSavedDeckCard() {
+  if (savedDeckCard === undefined) return;
+  savedDeckCard = undefined;
+  recordDeckFocus(focusedDeckCard);
+}
+
+new MutationObserver(() => {
+  if (stage.hasAttribute('data-orbit-dragging')) releaseSavedDeckCard();
+  else updateShowcaseDeck();
+}).observe(stage, { attributes: true, attributeFilter: ['data-deck-ready', 'data-renderer', 'data-orbit-dragging'] });
+window.addEventListener('DOMContentLoaded', () => {
+  // The markup is a fallback while the deferred renderer script is still waiting to run.
+  rendererScriptsReady = true;
+  updateShowcaseDeck();
+}, { once: true });
+stage.addEventListener('wheel', (event) => {
+  if (!detail.open && stage.hasAttribute('data-deck-ready') && !event.ctrlKey) releaseSavedDeckCard();
+});
+document.addEventListener('keydown', (event) => {
+  if (!detail.open && stage.hasAttribute('data-deck-ready') && event.key.startsWith('Arrow')) releaseSavedDeckCard();
+});
+
+function dismissShowcase() {
+  if (!showcase || waitingForShowcaseBack) return;
+  waitingForShowcaseBack = true;
+  history.back();
+}
+
 function showFromUrl({ focus = false } = {}) {
-  const active = tabs.findIndex((tab) => `#${tab.id.slice(4)}` === location.hash);
-  showCategory(active, focus);
+  const hash = location.hash;
+  const active = tabs.findIndex((tab) => `#${tab.id.slice(4)}` === hash);
+  const view = active === -1 ? readShowcase() : null;
+  const previous = showcase;
+  if (lastRouteHash === hash && view?.category === previous?.category &&
+      view?.card === previous?.card && view?.detail === previous?.detail) {
+    if (focus && active !== -1) tabs[active].focus();
+    return;
+  }
+  lastRouteHash = hash;
+  showcase = view;
+  savedDeckCard = undefined;
+  deckFocusOrigin = undefined;
+
+  if (!view) {
+    if (detail.open) finishDetailClose(false);
+    if (previewIndex !== -1) showPreview(-1, active === -1);
+    showCategory(active, focus);
+    return;
+  }
+
+  showCategory(-1);
+  if (stage.dataset.entry === 'waiting' || stage.dataset.entry === 'entering') finishEntry('skipped');
+  const sameCategory = previewIndex === view.category;
+  if (detail.open && (!sameCategory || view.detail)) finishDetailClose(false);
+  if (!sameCategory) showPreview(view.category);
+
+  // The deck entry is the current one again, so it can carry the last project seen in detail.
+  const returningFromDetail = previous?.detail && previous.category === view.category && !view.detail;
+  const card = (returningFromDetail ? previous.card : view.card) % Math.max(1, projectList.children.length);
+  if (card !== view.card) writeShowcase({ ...view, card });
+  savedDeckCard = card;
+  updateShowcaseDeck();
+  if (view.detail) openShowcaseDetail(card);
+  else if (detail.open) foldDetail();
 }
 
 function navigate(hash) {
@@ -1143,21 +1330,36 @@ stageLinks.forEach((link, index) => {
   link.addEventListener('click', (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
+    if (waitingForShowcaseBack || detail.open) return;
+    if (previewIndex === index) {
+      dismissShowcase();
+      return;
+    }
     lastEntranceLink = link;
-    showPreview(previewIndex === index ? -1 : index);
+    deckFocusOrigin = event.detail === 0 && document.activeElement === link &&
+      !stage.hasAttribute('data-pointer-focus') ? link : undefined;
+    savedDeckCard = undefined;
+    writeShowcase({ category: index, card: 0, detail: false }, showcase ? 'replaceState' : 'pushState');
+    showPreview(index);
+    updateShowcaseDeck();
   });
 });
 
-stage.addEventListener('entrance:dismiss', () => showPreview(-1));
-stage.addEventListener('click', (event) => {
-  if (previewIndex !== -1 && stage.dataset.renderer !== 'webgpu'
-      && !event.target.closest('a, .portfolio-toolbar, .stage-project-links')) showPreview(-1);
+stage.querySelector('.mark-link').addEventListener('click', (event) => {
+  if (showcase && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+    writeShowcase(null);
+  }
 });
-categoryBack.addEventListener('click', () => showPreview(-1, true));
+stage.addEventListener('entrance:dismiss', dismissShowcase);
+stage.addEventListener('click', (event) => {
+  if (previewIndex !== -1 && !detail.open && !event.defaultPrevented &&
+      !event.target.closest('a, button, .portfolio-toolbar, .stage-project-links')) dismissShowcase();
+});
+categoryBack.addEventListener('click', dismissShowcase);
 document.addEventListener('keydown', (event) => {
   if (!detail.open && !entrance.hidden && event.key === 'Escape' && previewIndex !== -1) {
     event.preventDefault();
-    showPreview(-1, true);
+    dismissShowcase();
   }
 });
 
@@ -1176,5 +1378,9 @@ tabs.forEach((tab, index) => {
   });
 });
 
+window.addEventListener('popstate', () => {
+  waitingForShowcaseBack = false;
+  showFromUrl();
+});
 window.addEventListener('hashchange', () => showFromUrl());
 showFromUrl();

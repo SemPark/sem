@@ -10,7 +10,8 @@
   const introSkip = stage.querySelector('.stage-intro-skip');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const desktop = matchMedia('(min-width: 801px) and (hover: hover) and (pointer: fine)');
-  const compactDeck = matchMedia('(max-width: 640px)');
+  const compactDeck = matchMedia('(max-width: 640px), (orientation: portrait)');
+  const narrowMenu = matchMedia('(max-width: 640px)');
   const compactHome = matchMedia('(max-width: 640px) and (orientation: portrait), (pointer: coarse)');
   const program = globalThis.resonanceProgram;
   let started = false;
@@ -47,7 +48,8 @@
     const label = button.querySelector('span');
     const context = preview.getContext('2d');
     if (!context) return;
-    const { width, height } = preview;
+    const width = Number(preview.dataset.drawWidth);
+    const { height } = preview;
     const images = [];
     let current;
     let chosen = -Infinity; // When the current icon was chosen.
@@ -117,8 +119,11 @@
         index, halfWidth: (right - left) / 2 };
     }
 
-    function dot(pixel, opacity, tone) {
-      if (pixel < 0 || pixel >= target.glow.length) return;
+    function dot(x, y, opacity, tone) {
+      // Check each axis before flattening the coordinates: crossing the edge
+      // of a row must not light a pixel on the opposite side of the canvas.
+      if (x < 0 || x >= target.width || y < 0 || y >= target.height) return;
+      const pixel = y * target.width + x;
       // Grains add up where they overlap, like the additive grains on the disc.
       target.glow[pixel] += opacity / 255;
       target.pale[pixel] += opacity / 255 * tone;
@@ -165,7 +170,7 @@
           position: 'absolute',
           left: `${preview.offsetLeft + preview.offsetWidth / 2}px`,
           top: `${preview.offsetTop + preview.offsetHeight / 2}px`,
-          width: `${preview.offsetWidth * 2}px`,
+          width: `${preview.offsetWidth * element.width / preview.width}px`,
           height: `${preview.offsetHeight * 2}px`,
           margin: '0',
           transform: 'translate(-50%, -50%)',
@@ -197,13 +202,18 @@
       const yaw = (icon.globe ? globeLandYaw : icon.yaw)
         + (still ? 0 : icon.globe ? -turn(58, spun) : 18 * Math.PI / 180 * Math.sin(turn(14)))
         + 0.55 * sway.offset;
-      const shift = 70 * sway.offset;
+      let shift = 70 * sway.offset;
+      // On narrow screens the wide guitar can reach the viewport before it
+      // reaches the canvas edge. Soften only the tail of a strong recoil.
+      if (icon.index === musicIndex && Math.abs(shift) > 42) {
+        shift = Math.sign(shift) * (42 + 12 * (1 - Math.exp(-(Math.abs(shift) - 42) / 12)));
+      }
       const clock = time * 0.24;
       const cosine = Math.cos(yaw), sine = Math.sin(yaw);
       const pitchCos = Math.cos(0.15), pitchSin = Math.sin(0.15);
       const { grains, scale, centerX, centerY, globe, gain, radius, halfWidth } = icon;
       const live = !still;
-      const touchX = touch.x + (across - width) / 2, touchY = touch.y + (down - height) / 2;
+      const touchX = touch.x + (across - preview.width) / 2, touchY = touch.y + (down - height) / 2;
       const reached = live && touch.strength > 0.01 ? touch.strength : 0;
       // The wandering light over the side facing the viewer, as iconSweep in resonance.wgsl.
       const moment = time + 5.3 * (icon.index - 1);
@@ -275,22 +285,21 @@
         }
         // Shared between the four nearest pixels, so a grain glides instead of jumping a pixel at a time.
         const column = Math.floor(drawX), line = Math.floor(drawY);
-        const pixel = line * across + column;
         const right = drawX - column, below = drawY - line;
-        const splat = (at, amount) => {
-          dot(at, amount * (1 - right) * (1 - below), tone);
-          dot(at + 1, amount * right * (1 - below), tone);
-          dot(at + across, amount * (1 - right) * below, tone);
-          dot(at + across + 1, amount * right * below, tone);
+        const splat = (x, y, amount) => {
+          dot(x, y, amount * (1 - right) * (1 - below), tone);
+          dot(x + 1, y, amount * right * (1 - below), tone);
+          dot(x, y + 1, amount * (1 - right) * below, tone);
+          dot(x + 1, y + 1, amount * right * below, tone);
         };
-        splat(pixel, level);
-        splat(pixel + 1, level * 0.7);
-        splat(pixel + across, level * 0.7);
+        splat(column, line, level);
+        splat(column + 1, line, level * 0.7);
+        splat(column, line + 1, level * 0.7);
         if (land > 0) {
           // Land grains are already at full light, so they read brighter by covering more.
-          splat(pixel - 1, level * 0.7 * land);
-          splat(pixel - across, level * 0.7 * land);
-          splat(pixel + across + 1, level * 0.5 * land);
+          splat(column - 1, line, level * 0.7 * land);
+          splat(column, line - 1, level * 0.7 * land);
+          splat(column + 1, line + 1, level * 0.5 * land);
         }
       }
     }
@@ -310,7 +319,7 @@
     function follow(event) {
       const box = preview.getBoundingClientRect();
       if (!box.width) return;
-      touch.x = (event.clientX - box.left) / box.width * width;
+      touch.x = (event.clientX - box.left) / box.width * preview.width;
       touch.y = (event.clientY - box.top) / box.height * height;
     }
 
@@ -1543,16 +1552,26 @@
 
       deckItems.forEach((item, index) => {
         const tile = visibleTiles.get(index);
-        if (item.classList.contains('music-deck-tile')) {
-          item.toggleAttribute('data-music-visible', Boolean(tile));
-        }
+        const musicTile = item.classList.contains('music-deck-tile');
+        if (musicTile) item.toggleAttribute('data-music-visible', Boolean(tile));
         item.inert = !tile;
         if (!tile) return;
-        const { angle, bounds: { left, right, top, bottom } } = tile;
+        const { angle, bounds: { left, right, top, bottom, corners } } = tile;
+        const width = Math.max(44, right - left);
+        const height = Math.max(44, bottom - top);
+        if (musicTile) {
+          // Use the same projected corners as the GPU tile so artwork stays
+          // inside the angled particle edge while the carousel turns.
+          const outline = [0, 1, 3, 2].map(index => {
+            const [x, y] = corners[index];
+            return `${(100 * (x - left) / width).toFixed(2)}% ${(100 * (y - top) / height).toFixed(2)}%`;
+          });
+          item.style.setProperty('--music-card-outline', `polygon(${outline.join(', ')})`);
+        }
         item.style.setProperty('--disc-project-left', left.toFixed(2) + 'px');
         item.style.setProperty('--disc-project-top', top.toFixed(2) + 'px');
-        item.style.setProperty('--disc-project-width', Math.max(44, right - left).toFixed(2) + 'px');
-        item.style.setProperty('--disc-project-height', Math.max(44, bottom - top).toFixed(2) + 'px');
+        item.style.setProperty('--disc-project-width', width.toFixed(2) + 'px');
+        item.style.setProperty('--disc-project-height', height.toFixed(2) + 'px');
         item.style.setProperty('--disc-project-focus', (1 - ease(0.13, 0.82, Math.abs(angle))).toFixed(3));
         item.inert = right <= 0 || left >= viewWidth || bottom <= 0 || top >= viewHeight || Math.abs(angle) >= 1.55;
       });
@@ -1655,7 +1674,9 @@
       const compactStatue = showCompactHomeLabels && statue
         ? globalThis.resonanceStatue.placeFigure(viewWidth, viewHeight, floorY, statueSpot) : undefined;
       const showOrbitNames = showDesktopHomeLabels && showLabels && !compactHome.matches && hasOrbitNames;
-      if (showOrbitNames && !titleWidthRatios) prepareOrbitTitleWidths();
+      const showDeckWordmark = selection !== -1 && !compactDeck.matches && showLabels && hasOrbitNames;
+      if ((showOrbitNames || showDeckWordmark) && !titleWidthRatios) prepareOrbitTitleWidths();
+      const wordmarkRight = showDeckWordmark ? project(deckPose[2] - deck[1], 0.55, 0)[0] - 24 : 0;
       const smallFontSize = Math.max(11, Math.min(13, viewWidth * 0.01));
       const heroFontSize = Math.max(38, Math.min(108, viewWidth * 0.065, viewHeight * 0.104));
       links.forEach((link, index) => {
@@ -1680,7 +1701,7 @@
         iconDepth[index] = project(normalX, rimHeight, normalZ)[2];
         const hover = motion.matches ? 0
           : 0.03 * ease(0.73, 1, focus) * (0.5 + 0.5 * Math.sin(frame[0] * (2 * Math.PI / 11)));
-        const base = rimHeight * (1 - position) + discBase * position + hover;
+        let base = rimHeight * (1 - position) + discBase * position + hover;
         const normalScale = (0.76 + compact * 0.24) * 0.80;
         const targetScale = position > 0 ? centeredScale(index, pickedYaw[index]) : normalScale;
         const deckScale = normalScale * (desktop.matches ? desktopDeckScales[index] : 0.42);
@@ -1688,20 +1709,40 @@
         const selectedScale = targetScale + (fittedDeckScale - targetScale) * deckPose[0];
         const homeScale = index === musicIndex ? normalScale * 1.42 : normalScale;
         const scale = homeScale + (selectedScale - homeScale) * position;
+
+        setSculptureRotation(index, frame[0], upright * Math.PI / 2);
+        const row = rotationOffset + index * 12;
+        const tilt = index === 1 ? 0 : deckBlend;
+        const tiltCos = Math.cos(-1.36 * tilt);
+        const tiltSin = Math.sin(-1.36 * tilt);
+        if (index === musicIndex && upright > 0 && upright < 1) {
+          // The wide body swings down as the guitar stands up. Keep its
+          // lowest vertex clear of the disc without moving the settled poses.
+          const pivot = orbit[row + 3];
+          const verticalX = orbit[row + 4] * tiltCos - orbit[row + 8] * tiltSin;
+          const verticalY = orbit[row + 5] * tiltCos - orbit[row + 9] * tiltSin;
+          const verticalZ = orbit[row + 6] * tiltCos - orbit[row + 10] * tiltSin;
+          const positions = meshes[musicIndex].positions;
+          let lowest = Infinity;
+          for (let offset = 0; offset < positions.length; offset += 3) {
+            const y = verticalX * positions[offset] + verticalY * (positions[offset + 1] - pivot)
+              + verticalZ * positions[offset + 2];
+            lowest = Math.min(lowest, y);
+          }
+          const floor = lowest + (pivot - 0.43) * tiltCos + 0.43 + 0.20 * tilt;
+          base = Math.max(base, discBase - floor * scale);
+        }
         orbit.set([x, z, yaw, base], index * 4);
         orbit[focusOffset + index] = focus;
         orbit.set([normalX, normalZ, scale, resolve], rimOffset + index * 4);
 
-        setSculptureRotation(index, frame[0], upright * Math.PI / 2);
-        const row = rotationOffset + index * 12;
+        const deckWordmark = showDeckWordmark && index === selection;
         let meshCrown;
+        let iconLeft = Infinity, iconRight = -Infinity, iconBottom = -Infinity;
         if (filledCategories.includes(index) && frame[0] >= captionTime
             && resolve * (1 - ease(0, 0.26, leadFocus - focus)) >= 0.75) {
           const cosine = Math.cos(yaw);
           const sine = Math.sin(yaw);
-          const tilt = index === 1 ? 0 : deckBlend;
-          const tiltCos = Math.cos(-1.36 * tilt);
-          const tiltSin = Math.sin(-1.36 * tilt);
           const projectLocal = (u, v, w, point) => {
             const pivot = orbit[row + 3];
             const y = v - pivot;
@@ -1710,8 +1751,14 @@
             const spunZ = orbit[row + 8] * u + orbit[row + 9] * y + orbit[row + 10] * w;
             const rotatedY = (spunY - 0.43) * tiltCos - spunZ * tiltSin + 0.43 + 0.20 * tilt;
             const rotatedZ = (spunY - 0.43) * tiltSin + spunZ * tiltCos;
-            return project(x + (spunX * cosine - rotatedZ * sine) * scale,
+            const projected = project(x + (spunX * cosine - rotatedZ * sine) * scale,
               base + rotatedY * scale, z + (spunX * sine + rotatedZ * cosine) * scale, point);
+            if (deckWordmark) {
+              iconLeft = Math.min(iconLeft, projected[0]);
+              iconRight = Math.max(iconRight, projected[0]);
+              iconBottom = Math.max(iconBottom, projected[1]);
+            }
+            return projected;
           };
           const first = silhouetteLength / silhouetteStride;
           if (index === 1) {
@@ -1759,6 +1806,24 @@
           wordmarkLayout[index * 3 + 1] = titleY - labelY;
           wordmarkLayout[index * 3 + 2] = size;
         }
+        if (deckWordmark) {
+          const ratio = titleWidthRatios[index];
+          const inset = 16;
+          const size = Math.min(heroFontSize, Math.max(0, wordmarkRight - inset) / ratio);
+          const halfWord = size * ratio / 2;
+          if (!Number.isFinite(iconBottom)) {
+            iconLeft = centerX - width / 2;
+            iconRight = centerX + width / 2;
+            iconBottom = footY;
+          }
+          const wordStart = iconLeft + (iconRight - iconLeft) * (index === musicIndex ? 0.43 : 0.70);
+          const titleX = Math.max(inset + halfWord, Math.min(wordmarkRight - halfWord, wordStart + halfWord));
+          const titleY = Math.min(viewHeight - size * 0.55 - 14, iconBottom - size * 0.08);
+          const title = orbitTitles[index];
+          title.style.fontSize = `${size.toFixed(2)}px`;
+          title.style.opacity = ease(0.15, 0.70, labelBlend).toFixed(3);
+          title.style.transform = `translate3d(${(titleX - left - width / 2).toFixed(2)}px,${(titleY - labelY).toFixed(2)}px,0) translate(-50%,-50%)`;
+        }
         const labelHalfWidth = compactLabelHalfWidths[index];
         const captionY = showCompactHomeLabels ? Math.max(10, crownY - 13) : labelY;
         const faceOverlap = compactStatue
@@ -1773,7 +1838,8 @@
           captionX * 2 / viewWidth - 1,
           1 - captionY * 2 / viewHeight,
           crownDepth + (deckLabelDepth - crownDepth) * labelBlend,
-          showLabels && !link.inert ? resolve * (showCompactHomeLabels || (showDesktopHomeLabels && !showOrbitNames) ? 1 : labelBlend) : 0,
+          showLabels && !link.inert && !deckWordmark
+            ? resolve * (showCompactHomeLabels || (showDesktopHomeLabels && !showOrbitNames) ? 1 : labelBlend) : 0,
         ], labelOffset + index * 4);
         link.style.setProperty('--orbit-x', left.toFixed(2) + 'px');
         link.style.setProperty('--orbit-y', top.toFixed(2) + 'px');
@@ -1826,6 +1892,7 @@
         wordmarksVisible = showOrbitNames;
         nav.toggleAttribute('data-orbit-wordmarks', wordmarksVisible);
       }
+      nav.toggleAttribute('data-deck-wordmark', showDeckWordmark);
       showFrontCategory?.(compactHome.matches && showLabels && selection === -1 && leadFocus < 0.01
         ? iconOrder[0] : undefined, orbitAngle);
       advanceSurface(frame[0], frame[7], leadFocus);
@@ -1882,7 +1949,7 @@
               // The menu sits the disc lower: a little on a wide screen, and on a phone with its centre
               // a third of the way up from the bottom. It eases in as the disc lies down and gives way
               // when a category opens.
-              const menuDrop = compactDeck.matches ? 0.35 : 0.12;
+              const menuDrop = narrowMenu.matches ? 0.35 : 0.12;
               projection[2] -= menuDrop * (1 - descentBlend) * (1 - deckPose[0]);
             }
             device.queue.writeBuffer(uniformBuffer, 0, cameraFrame);
@@ -2558,7 +2625,7 @@
       suppressDragClick = false;
       requestedProjectStep = undefined;
       if (stage.dataset.renderer !== 'webgpu' || !stage.hasAttribute('data-captions')
-          || event.target.closest('.portfolio-toolbar, .stage-front-category, .stage-deck-index, .music-deck-controls, .project-detail')) return;
+          || event.target.closest('.portfolio-toolbar, .stage-front-category, .stage-deck-sidebar, .music-deck-controls, .project-detail')) return;
       const mode = selection === -1 ? 'orbit' : 'deck';
       if (mode === 'deck' && (!stage.hasAttribute('data-deck-ready') || deckItems.length < 2)) return;
       drag = {
@@ -2634,6 +2701,43 @@
     stage.addEventListener('dragstart', (event) => {
       if (event.target.closest('[data-stage-category], .stage-project-links li')) event.preventDefault();
     });
+
+    function pickOrbitIcon(stageX, stageY) {
+      if (selection !== -1 || holdingOpening() || detailDialog?.open || stage.hasAttribute('data-about')) return -1;
+      const x = 2 * stageX / viewWidth - 1;
+      const y = 1 - 2 * stageY / viewHeight;
+      let picked = -1;
+      let nearestDepth = Infinity;
+      for (let index = 0; index < links.length; index++) {
+        if (links[index].inert) continue;
+        const [first, length] = silhouetteRanges[index];
+        const end = (first + length) * silhouetteStride;
+        for (let a = first * silhouetteStride; a < end; a += 3 * silhouetteStride) {
+          const b = a + silhouetteStride;
+          const c = b + silhouetteStride;
+          const ax = silhouetteVertices[a], ay = silhouetteVertices[a + 1];
+          const bx = silhouetteVertices[b], by = silhouetteVertices[b + 1];
+          const cx = silhouetteVertices[c], cy = silhouetteVertices[c + 1];
+          if (x < Math.min(ax, bx, cx) || x > Math.max(ax, bx, cx)
+              || y < Math.min(ay, by, cy) || y > Math.max(ay, by, cy)) continue;
+          const abX = bx - ax, abY = by - ay;
+          const acX = cx - ax, acY = cy - ay;
+          const area = abX * acY - abY * acX;
+          if (area === 0) continue;
+          const u = ((x - ax) * acY - (y - ay) * acX) / area;
+          const v = (abX * (y - ay) - abY * (x - ax)) / area;
+          if (u < 0 || v < 0 || u + v > 1) continue;
+          const depth = (1 - u - v) * silhouetteVertices[a + 2]
+            + u * silhouetteVertices[b + 2] + v * silhouetteVertices[c + 2];
+          if (depth < nearestDepth) {
+            nearestDepth = depth;
+            picked = index;
+          }
+        }
+      }
+      return picked;
+    }
+
     stage.addEventListener('click', (event) => {
       if (suppressDragClick && event.detail > 0) {
         suppressDragClick = false;
@@ -2641,9 +2745,23 @@
         event.stopImmediatePropagation();
         return;
       }
-      if (detailDialog?.open || !stage.hasAttribute('data-deck-ready') || event.detail === 0
+      if (detailDialog?.open || event.detail === 0
           || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const item = event.target.closest('.stage-project-links li');
+      if (event.button === 0 && stage.dataset.renderer === 'webgpu' && stage.hasAttribute('data-captions')
+          && !stage.hasAttribute('data-deck') && event.target.closest('.stage-about')) {
+        // About's button can overlap the orbit. Check the triangles from the last drawn frame
+        // before the event reaches the button, which stops it from bubbling back to the stage.
+        const bounds = stage.getBoundingClientRect();
+        const index = pickOrbitIcon(event.clientX - bounds.left, event.clientY - bounds.top);
+        if (index !== -1) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          links[index].click();
+          return;
+        }
+      }
+      if (!deckItems.length || !stage.hasAttribute('data-deck-ready')) return;
+      const item = event.target.closest('.stage-project-artworks > li');
       if (!item && event.target.closest('a, button')) return;
       const index = deckItems.indexOf(item);
       const currentStep = nearestDeckStep();
@@ -2675,6 +2793,13 @@
       const bounds = stage.getBoundingClientRect();
       const x = event.clientX - bounds.left;
       const y = event.clientY - bounds.top;
+      if (event.detail > 0 && event.button === 0 && !event.target.closest('button')) {
+        const index = pickOrbitIcon(x, y);
+        if (index !== -1) {
+          links[index].click();
+          return;
+        }
+      }
       let nearest = -1;
       let depth = Infinity;
       links.forEach((link, index) => {

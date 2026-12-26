@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,18 +8,12 @@ const output = join(root, 'dist');
 const pages = ['index.html', 'styles.css', 'gallery.js', 'pointer.js', 'story.js', 'intro-sound.js'];
 const renderFiles = ['renderer/resonance-data.js', 'renderer/project-art.js', 'renderer/statue.js', 'renderer/renderer.js'];
 const assets = new Set();
-const assetDirectory = join(root, 'assets');
 
 for (const file of [...pages, 'renderer/renderer.js']) {
   const source = await readFile(join(root, file), 'utf8');
   for (const [asset] of source.matchAll(/\bassets\/[\w./-]+\.[a-z0-9]+\b/gi)) {
     assets.add(asset);
   }
-}
-
-// The gallery constructs the chapter paths from the selected chapter number.
-for (const file of await readdir(assetDirectory)) {
-  if (/^music-chapter-\d+\.svg$/.test(file)) assets.add('assets/' + file);
 }
 
 const files = [...pages, ...renderFiles, ...assets].sort();

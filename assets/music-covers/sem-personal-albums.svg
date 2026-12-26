@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600" viewBox="0 0 900 600">
+  <defs>
+    <radialGradient id="background">
+      <stop stop-color="#302015"/>
+      <stop offset="1" stop-color="#14100d"/>
+    </radialGradient>
+  </defs>
+  <rect width="900" height="600" fill="url(#background)"/>
+  <!-- Geometry of the site's .sem-mark at its original 52px size. -->
+  <g transform="translate(294 144) scale(6)" fill="none" stroke="#f0a262" stroke-width="2">
+    <rect x="1" y="1" width="50" height="50"/>
+    <path d="M25 2v48M2 25h48M20 9h5M2 17h4m40-8h4m-4 8h4M37.5 26v5m-4 14v5m8-5v5"/>
+  </g>
+</svg>

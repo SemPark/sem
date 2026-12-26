@@ -5,7 +5,7 @@ const { readFileSync } = require('node:fs');
 test('the portfolio has five categorized panels with the requested works', () => {
   const page = readFileSync('index.html', 'utf8');
   const expected = {
-    music: ['SEM Music Portfolio', 'https://canva.link/79j4nd5lktyfa1g'],
+    music: ['Personal Albums', 'assets/sem-music-portfolio.pdf'],
     web: ['The In Partners', 'Modupixie', 'https://theinpartners.com/', 'https://sempark.github.io/modupixie/'],
     metaverse: ['Cat Shrine', 'PLEEE', 'https://cat-shrine.pleee.workers.dev/', 'https://pleee.pleee.workers.dev/'],
     apps: ['맥덱', 'SEM AI Office'],
@@ -184,18 +184,21 @@ test('shared cover expansion eases in and starts immediately', () => {
   assert.doesNotMatch(open, /delay:\s*lead|const lead/);
 });
 
-test('Music card unfolds the original portfolio as structured local content', () => {
+test('Music card lists tracks and links to a downloadable portfolio', () => {
   const page = readFileSync('index.html', 'utf8');
   const music = page.match(/<article[^>]*data-project-art="0"[^>]*>[\s\S]*?<\/article>/)?.[0];
   assert.ok(music);
-  assert.match(music, /data-project-cover="assets\/music\.webp"/);
-  assert.match(music, /<button[^>]+aria-label="View SEM Music Portfolio case study"/);
-  assert.match(music, /https:\/\/canva\.link\/79j4nd5lktyfa1g/);
+  assert.match(music, /data-project-cover="assets\/music-covers\/sem-personal-albums\.svg"/);
+  assert.match(music, /<button[^>]+aria-label="View personal albums"/);
+  assert.match(music, /href="assets\/sem-music-portfolio\.pdf" data-portfolio-pdf target="_blank"/);
+  assert.equal(readFileSync('assets/sem-music-portfolio.pdf').subarray(0, 4).toString(), '%PDF');
   assert.match(music, /data-layout="editorial"/);
-  const order = ['Profile','Career Timeline','Commercial Music','Rhythm Star','Teaching Experience','Technical Skills','Portfolio'];
+  const order = ['Personal Music', 'Soundtracks', 'Commercial Music', 'Rhythm Star'];
   const sections = [...music.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(m => m[1]);
   assert.deepEqual(sections, order);
-  const releases = [...music.matchAll(/<li class="music-release">([^<]+)<\/li>/g)].map(m => m[1]);
+  const personal = [...music.matchAll(/<li>([^<]+)<\/li>/g)].map(m => m[1]);
+  assert.deepEqual(personal, ['Life', 'Nebula (EAST LEE:K &amp; SEM Original Mix)', 'Justin Bieber - Sorry (SEM Remix)', 'Salieri', 'Salieri Boss']);
+  const releases = [...music.matchAll(/<li class="music-release">[^\n]*<span>([^<]+)<\/span><\/li>/g)].map(m => m[1]);
   assert.deepEqual(releases, ['같은 하루','궁금해','떠나','머물러줘','피워','우리의 온도','이 겨울 그대와','SHINING DAY']);
   const tracks = [...music.matchAll(/<li class="music-credit-track">([^<]+)<\/li>/g)].map(m=>m[1]);
   assert.equal(tracks.length,19);
@@ -203,4 +206,15 @@ test('Music card unfolds the original portfolio as structured local content', ()
   assert.equal(tracks.at(-1),'J.S. Bach Invention No.13');
   assert.match(music,/https:\/\/soundcloud\.com\/sempark/);
   assert.doesNotMatch(music, /<iframe|mailto:|<audio/);
+});
+
+test('the Music PDF link clears the fixed close button at all viewport widths', () => {
+  const css = readFileSync('styles.css', 'utf8');
+  assert.match(css, /^\.project-detail-content \{\s*width: min\(89%, var\(--project-detail-max-width\)\);/m);
+  assert.match(css, /^\.project-detail\[data-case-editorial\] \.project-detail-link:has\(\[data-portfolio-pdf\]\) \{\s*--detail-inline-gutter: max\(5\.5vw, \(100vw - var\(--project-detail-max-width\)\) \/ 2\);\s*margin-inline-start: max\(0px, var\(--toolbar-left\) \+ var\(--toolbar-button-size\) \+ 12px - var\(--detail-inline-gutter\)\);/m);
+});
+
+test('the video play button is centered on its cover', () => {
+  const css = readFileSync('styles.css', 'utf8');
+  assert.match(css, /\.project-video-play:not\(\[hidden\]\) \{\s*position: absolute;\s*inset: 50% auto auto 50%;\s*transform: translate\(-50%, -50%\);/);
 });

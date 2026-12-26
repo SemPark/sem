@@ -58,7 +58,7 @@ test('the rings pass slowly enough to read each line', () => {
   // The signature is wholly gone (1.2 s fade) before the hold ends and the sand falls.
   assert.match(styles0(), /transition: opacity 1\.2s ease, filter 1\.2s ease;/);
   const styles = readFileSync('styles.css', 'utf8');
-  assert.match(styles, /\.stage-story-signature\.is-active \.stage-story-reach \{ transition-delay: \.9s; transition-duration: 1\.2s; \}/);
+  assert.match(styles, /\.stage-story-signature\.is-active \.stage-story-reach \{ transition-delay: 1\.85s; transition-duration: 1\.2s; \}/);
   const sandbox = {};
   runInNewContext(readFileSync('story.js', 'utf8'), sandbox);
   const timing = { lead: 0.9, pass: 4.5, count: 5, hold: 7.4 };

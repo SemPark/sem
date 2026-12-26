@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#101518">
   <meta name="description" content="Music, websites, virtual worlds and apps by SEM Park.">
   <title>SEM Park | Portfolio</title>
+  <link rel="icon" href="assets/sem-favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="icon" href="assets/sem-favicon.svg" type="image/svg+xml" sizes="any">
   <link rel="stylesheet" href="styles.css">
   <script src="intro-sound.js" defer></script>
   <script src="gallery.js" defer></script>
@@ -71,7 +73,7 @@
         </div>
       </div><!-- /stage-story -->
       <button class="stage-front-category" type="button" aria-controls="stage-project-links" hidden>
-        <canvas width="600" height="376" aria-hidden="true"></canvas>
+        <canvas width="760" height="376" data-draw-width="600" aria-hidden="true"></canvas>
         <span></span>
       </button>
       <nav class="stage-navigation" aria-label="Projects">
@@ -90,12 +92,14 @@
           <span class="stage-deck-count"></span>
           <span class="stage-deck-category"></span>
         </div>
-        <div class="stage-deck-index" role="group" aria-label="Choose a project"></div>
+        <div class="stage-deck-sidebar">
+          <div class="stage-deck-index" role="group" aria-label="Choose a project"></div>
+        </div>
         <div class="music-deck-controls" hidden>
           <button class="music-deck-prev" type="button" aria-label="Previous music chapter">‹</button>
           <span class="music-deck-hint">Scroll / drag to explore</span>
           <button class="music-deck-next" type="button" aria-label="Next music chapter">›</button>
-          <button class="music-deck-full" type="button">Full case study</button>
+          <a class="music-deck-full" href="assets/sem-music-portfolio.pdf" data-portfolio-pdf target="_blank" rel="noopener">Portfolio PDF</a>
         </div>
       </aside>
     </div>
@@ -177,49 +181,45 @@
     </nav>
 
     <section id="panel-music" class="gallery gallery-single" role="tabpanel" aria-labelledby="tab-music" tabindex="0" hidden>
-      <article class="work" data-project-art="0" data-project-cover="assets/music.webp">
+      <article class="work" data-project-art="0" data-project-cover="assets/music-covers/sem-personal-albums.svg">
         <div class="caption">
           <div>
-            <h2>SEM Music Portfolio</h2>
-            <p>Selected composition, arrangement and production work.</p>
+            <h2>Personal Albums</h2>
+            <p>Personal tracks and soundtracks by SEM.</p>
           </div>
           <div class="work-actions">
-            <button class="work-detail-button" type="button" aria-label="View SEM Music Portfolio case study">View project</button>
-            <a class="work-link" href="https://canva.link/79j4nd5lktyfa1g" target="_blank" rel="noopener" aria-label="Open original SEM Music Portfolio in Canva in a new tab">Canva original <span aria-hidden="true">↗</span></a>
+            <button class="work-detail-button" type="button" aria-label="View personal albums">View tracks</button>
+            <a class="work-link" href="assets/sem-music-portfolio.pdf" data-portfolio-pdf target="_blank" rel="noopener">Portfolio PDF <span aria-hidden="true">↓</span></a>
           </div>
         </div>
         <template class="project-case-study" lang="ko" data-layout="editorial"
-          data-description="박샘 (SEM). 2007년부터 상업음악과 게임 음악의 작곡·편곡, 음악 제작과 1:1 프로덕션 교육을 해 왔습니다."
-          data-cover-alt="SEM Music Portfolio의 기존 표지">
+          data-description="SEM의 개인 음악 3곡과 사운드트랙 2곡을 모았습니다."
+          data-cover-alt="SEM Studio 로고">
           <div class="case-study music-case-study" role="region" aria-label="박샘의 음악 포트폴리오" lang="ko">
             <section class="music-case-section">
               <header class="music-case-heading">
-                <h3 lang="en">Profile</h3>
-                <p>박샘 · SEM</p>
+                <h3 lang="en">Personal Music</h3>
               </header>
               <div class="music-case-body">
-                <p class="music-profile-deck" lang="en">Music Producer · Composer · Arranger · Music Production Instructor</p>
-                <p>2007년부터 활동하며 상업음악 제작, 게임 음악 작곡, 대학 입학 포트폴리오 제작을 해 왔습니다. Ableton Live를 사용하는 1:1 수업에서 학생들이 작품을 만들고 포트폴리오로 정리하는 과정을 지도합니다.</p>
+                <ol class="music-track-list" lang="en">
+                  <li>Life</li>
+                  <li>Nebula (EAST LEE:K &amp; SEM Original Mix)</li>
+                  <li>Justin Bieber - Sorry (SEM Remix)</li>
+                </ol>
               </div>
             </section>
             <section class="music-case-section">
               <header class="music-case-heading">
-                <h3 lang="en">Career Timeline</h3>
-                <p>경력과 참여 작품</p>
+                <h3 lang="en">Soundtracks</h3>
               </header>
               <div class="music-case-body">
-                <dl class="music-career">
-                  <div><dt>2007–2012</dt><dd><strong lang="en">Sarang Community Church</strong><span>기타 연주 · 밴드 리더</span></dd></div>
-                  <div><dt>2010</dt><dd><strong lang="en">Beautiful Saviour 3.5</strong><span>워십 앨범 편곡 · 기타 세션</span></dd></div>
-                  <div><dt>2013–2015</dt><dd><strong lang="en">Alpha Practical Music Academy</strong><span>기타 및 음악 프로덕션 지도 · 대학 입학 포트폴리오 제작</span></dd></div>
-                  <div><dt>2015</dt><dd><strong lang="en">Nebula</strong><span>협업 앨범 작곡 · 편곡 · 프로듀싱</span></dd></div>
-                  <div><dt>2015–2019</dt><dd><strong lang="en">ZOIN</strong><span>상업음악 7곡 작곡 · 편곡</span></dd></div>
-                  <div><dt>2016</dt><dd><strong lang="en">Rhythm Star</strong><span>게임 음악 19곡 작곡 · 편곡</span></dd></div>
-                  <div><dt>2025</dt><dd><strong lang="en">SHINING DAY</strong><span>솔로 앨범 작곡 · 편곡</span></dd></div>
-                </dl>
+                <ol class="music-track-list" lang="en">
+                  <li>Salieri</li>
+                  <li>Salieri Boss</li>
+                </ol>
               </div>
             </section>
-            <section class="music-case-section">
+            <section class="music-case-section" data-cover="assets/music-covers/i-wonder-you.jpg">
               <header class="music-case-heading">
                 <h3 lang="en">Commercial Music</h3>
                 <p>공개 작품 8개</p>
@@ -227,24 +227,27 @@
               <div class="music-case-body">
                 <h4>ZOIN <span>2015–2019 · 작곡·편곡</span></h4>
                 <ol class="music-track-list">
-                  <li class="music-release">같은 하루</li>
-                  <li class="music-release">궁금해</li>
-                  <li class="music-release">떠나</li>
-                  <li class="music-release">머물러줘</li>
-                  <li class="music-release">피워</li>
-                  <li class="music-release">우리의 온도</li>
-                  <li class="music-release">이 겨울 그대와</li>
+                  <li class="music-release"><img class="music-track-cover" src="assets/music-covers/same-day.jpg" alt="" width="200" height="200" decoding="async"><span>같은 하루</span></li>
+                  <li class="music-release"><img class="music-track-cover" src="assets/music-covers/i-wonder-you.jpg" alt="" width="200" height="200" decoding="async"><span>궁금해</span></li>
+                  <li class="music-release"><img class="music-track-cover" src="assets/music-covers/drive.jpg" alt="" width="200" height="200" decoding="async"><span>떠나</span></li>
+                  <li class="music-release"><img class="music-track-cover" src="assets/music-covers/stay-with-me.jpg" alt="" width="200" height="200" decoding="async"><span>머물러줘</span></li>
+                  <li class="music-release"><img class="music-track-cover" src="assets/music-covers/bloom.jpg" alt="" width="200" height="200" decoding="async"><span>피워</span></li>
+                  <li class="music-release"><img class="music-track-cover" src="assets/music-covers/our-temperature.jpg" alt="" width="200" height="200" decoding="async"><span>우리의 온도</span></li>
+                  <li class="music-release"><span class="music-cover-placeholder" aria-hidden="true">ZOIN</span><span>이 겨울 그대와</span></li>
                 </ol>
                 <h4>Solo <span>2025 · 작곡·편곡</span></h4>
                 <ol class="music-track-list" start="8">
-                  <li class="music-release">SHINING DAY</li>
+                  <li class="music-release"><span class="music-cover-placeholder" aria-hidden="true">SEM</span><span>SHINING DAY</span></li>
                 </ol>
               </div>
             </section>
-            <section class="music-case-section">
-              <header class="music-case-heading">
-                <h3 lang="en">Rhythm Star</h3>
-                <p>2016 · 게임 음악 작곡·편곡 19곡</p>
+            <section class="music-case-section" data-title="Game Music" data-cover="assets/music-covers/rhythm-star-portfolio.png">
+              <header class="music-case-heading music-rhythm-heading">
+                <img class="music-track-cover" src="assets/music-covers/rhythm-star-portfolio.png" alt="" width="550" height="343" loading="lazy" decoding="async">
+                <div>
+                  <h3 lang="en">Rhythm Star</h3>
+                  <p>2016 · 게임 음악 작곡·편곡 19곡</p>
+                </div>
               </header>
               <div class="music-case-body">
                 <ol class="music-track-list music-rhythm-list" lang="en">
@@ -270,39 +273,8 @@
                 </ol>
               </div>
             </section>
-            <section class="music-case-section">
-              <header class="music-case-heading">
-                <h3 lang="en">Teaching Experience</h3>
-                <p>대학 입학 포트폴리오 코칭</p>
-              </header>
+            <section class="music-case-listen" aria-label="SoundCloud에서 음악 듣기">
               <div class="music-case-body">
-                <div class="music-outcomes">
-                  <div><strong>88시간</strong><span>11개월간 1:1 맞춤 수업</span></div>
-                  <div><strong>8곡</strong><span>학생 오리지널 작품 제작</span></div>
-                </div>
-                <p>Ableton Live 작업 흐름, Waves·Serum 등 외부 플러그인, 실전 편곡과 믹싱을 지도했습니다.</p>
-                <p class="music-teaching-result">학생의 New York University Music Technology 합격 <span>2026–27 학년도</span></p>
-              </div>
-            </section>
-            <section class="music-case-section">
-              <header class="music-case-heading">
-                <h3 lang="en">Technical Skills</h3>
-                <p>제작 도구와 전문 분야</p>
-              </header>
-              <div class="music-case-body music-skills">
-                <div><h4>DAW</h4><p lang="en">Ableton Live, Logic Pro, Pro Tools</p></div>
-                <div><h4>Instrument</h4><p lang="en">Guitar (Primary), Bass, Piano</p></div>
-                <div><h4>Plugins</h4><p lang="en">FabFilter, Waves, UAD, iZotope, Soundtoys, Serum (Xfer Records), Spectrasonics, Native Instruments, Valhalla DSP, Plugin Alliance</p></div>
-                <div><h4>Expertise</h4><p lang="en">Music Production, Composition, Arrangement, Mixing, Sound Design, Game Audio, Commercial Music, Portfolio Coaching, Music Technology Education, Ableton Live Workflow</p></div>
-              </div>
-            </section>
-            <section class="music-case-section">
-              <header class="music-case-heading">
-                <h3 lang="en">Portfolio</h3>
-                <p>SoundCloud에서 SEM 듣기</p>
-              </header>
-              <div class="music-case-body">
-                <p>Canva 원문에 연결된 SoundCloud 포트폴리오입니다.</p>
                 <div class="music-listen-actions">
                   <button class="work-detail-button music-listen-toggle" type="button" aria-controls="music-soundcloud-player" aria-expanded="false"
                     data-player-src="https://w.soundcloud.com/player/?visual=true&amp;url=https%3A%2F%2Fapi.soundcloud.com%2Fusers%2F52513239&amp;show_artwork=true&amp;auto_play=false">플레이어 열기</button>
